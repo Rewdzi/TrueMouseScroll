@@ -7,6 +7,8 @@ pub const MIN_ADAPTIVE_MS: i32 = 60;
 pub const MAX_ADAPTIVE_MS: i32 = 300;
 pub const SUSTAINED_REVERSAL_GAP_MS: i64 = 180;
 pub const SUSTAINED_REVERSAL_TICKS: usize = 3;
+pub const CUMULATIVE_REVERSAL_TICKS: usize = 5;
+pub const CONFIDENCE_TICKS: usize = 3;
 pub const HOLD_CONFIRM_MS: i64 = 65;
 pub const POST_PAUSE_GUARD_MS: i64 = 95;
 pub const HISTORY_CAPACITY: usize = 100;
@@ -41,6 +43,8 @@ pub struct ScrollFilter {
     pub adaptive_lock_ms: i32,
     last_accepted_dir: i32,
     last_accepted_at: i64,
+    dir_confidence_ticks: usize,
+    cumulative_opposite_ticks: usize,
     last_raw_at: i64,
     pending: Vec<PendingItem>,
     pending_dir: i32,
@@ -66,6 +70,8 @@ impl ScrollFilter {
             adaptive_lock_ms: 250,
             last_accepted_dir: 0,
             last_accepted_at: 0,
+            dir_confidence_ticks: 0,
+            cumulative_opposite_ticks: 0,
             last_raw_at: 0,
             pending: Vec::with_capacity(4),
             pending_dir: 0,
@@ -94,6 +100,8 @@ impl ScrollFilter {
     pub fn reset_direction_state(&mut self) {
         self.last_accepted_dir = 0;
         self.last_accepted_at = 0;
+        self.dir_confidence_ticks = 0;
+        self.cumulative_opposite_ticks = 0;
         self.injections.clear();
         self.clear_pending();
     }
@@ -180,18 +188,24 @@ impl ScrollFilter {
 
         if self.last_accepted_dir == 0 {
             ev.outcome = "accepted: initial".to_string();
-            self.accept_direction(direction, now);
+            self.accept_direction(direction, now, 1);
         } else if direction == self.last_accepted_dir {
             if !self.pending.is_empty() {
                 self.flush_pending_as_glitch(true);
             }
             ev.outcome = "accepted: continuing".to_string();
-            self.accept_direction(direction, now);
+            self.accept_direction(direction, now, 1);
         } else {
             let since_accepted = now - self.last_accepted_at;
             ev.opposition_gap_ms = since_accepted.clamp(0, i32::MAX as i64) as i32;
 
-            if since_accepted >= active_lock as i64 && self.pending.is_empty() {
+            // If the previous direction was never confirmed (e.g. a lone post-pause tick),
+            // never trap the user by flipping opposite ticks backwards — let them switch freely.
+            if self.dir_confidence_ticks < CONFIDENCE_TICKS && since_accepted >= HOLD_CONFIRM_MS {
+                self.clear_pending();
+                ev.outcome = "accepted: unconfirmed direction override".to_string();
+                self.accept_direction(direction, now, 1);
+            } else if since_accepted >= active_lock as i64 && self.pending.is_empty() {
                 self.pending.push(PendingItem {
                     history_seq: seq,
                     delta,
@@ -212,16 +226,20 @@ impl ScrollFilter {
                     self.flush_pending_on_expiry();
                 }
 
+                self.cumulative_opposite_ticks += 1;
                 let required_ticks = if self.pending_after_pause {
                     2
                 } else {
                     SUSTAINED_REVERSAL_TICKS
                 };
                 let new_count = self.pending.len() + 1;
+                let break_by_cumulative =
+                    !self.pending_after_pause && self.cumulative_opposite_ticks >= CUMULATIVE_REVERSAL_TICKS;
 
-                if new_count >= required_ticks {
+                if new_count >= required_ticks || break_by_cumulative {
                     self.injections.clear();
                     let held_items: Vec<PendingItem> = self.pending.drain(..).collect();
+                    let held_len = held_items.len();
                     for item in held_items {
                         self.update_history_outcome(item.history_seq, "REPLAYED: reversal lead-in", false);
                         self.injections.push_back(item.delta);
@@ -230,11 +248,15 @@ impl ScrollFilter {
                     self.clear_pending();
                     ev.outcome = if was_after_pause {
                         "accepted: reversal after pause".to_string()
+                    } else if break_by_cumulative && new_count < required_ticks {
+                        "accepted: multi-swipe reversal".to_string()
                     } else {
                         "accepted: sustained reversal".to_string()
                     };
                     self.total_sustained_reversals += 1;
-                    self.accept_direction(direction, now);
+                    // Post-pause 2-tick reversal starts at 2 ticks (needs 1 more real tick for full lock confidence)
+                    let seed_ticks = if was_after_pause { held_len + 1 } else { CONFIDENCE_TICKS };
+                    self.accept_direction(direction, now, seed_ticks);
                 } else if !self.pending_after_pause
                     && new_count == 1
                     && self.forward_convert_mode
@@ -367,8 +389,14 @@ impl ScrollFilter {
         out
     }
 
-    fn accept_direction(&mut self, direction: i32, now: i64) {
-        self.last_accepted_dir = direction;
+    fn accept_direction(&mut self, direction: i32, now: i64, ticks: usize) {
+        if self.last_accepted_dir == direction {
+            self.dir_confidence_ticks = self.dir_confidence_ticks.saturating_add(ticks);
+        } else {
+            self.last_accepted_dir = direction;
+            self.dir_confidence_ticks = ticks;
+        }
+        self.cumulative_opposite_ticks = 0;
         self.last_accepted_at = now;
     }
 
@@ -382,13 +410,14 @@ impl ScrollFilter {
     fn flush_pending_on_expiry(&mut self) {
         if self.pending_after_pause {
             let items: Vec<PendingItem> = self.pending.drain(..).collect();
+            let count = items.len();
             let new_dir = self.pending_dir;
             let new_at = self.pending_at;
             for item in items {
                 self.injections.push_back(item.delta);
                 self.update_history_outcome(item.history_seq, "RELEASED: reversal after pause", false);
             }
-            self.accept_direction(new_dir, new_at);
+            self.accept_direction(new_dir, new_at, count);
             self.clear_pending();
         } else {
             self.flush_pending_as_glitch(false);
@@ -488,10 +517,17 @@ mod tests {
         assert!(f.drain_injections().is_empty());
     }
 
+    fn seed_confident_swipe(f: &mut ScrollFilter, delta: i32, end_ms: i64) {
+        f.process_wheel(delta, end_ms - 30);
+        f.process_wheel(delta, end_ms - 15);
+        f.process_wheel(delta, end_ms);
+        let _ = f.drain_injections();
+    }
+
     #[test]
     fn double_tick_glitch_converts_1_for_1_without_flipping() {
         let mut f = ScrollFilter::new(false, 1200, true);
-        f.process_wheel(120, 100);
+        seed_confident_swipe(&mut f, 120, 100);
         assert!(f.process_wheel(-120, 320));
         assert_eq!(f.drain_injections(), vec![120]);
         assert!(f.process_wheel(-120, 350));
@@ -504,7 +540,7 @@ mod tests {
     #[test]
     fn sustained_3_tick_reversal_replays_lead_in() {
         let mut f = ScrollFilter::new(false, 1200, true);
-        f.process_wheel(-120, 100);
+        seed_confident_swipe(&mut f, -120, 100);
         assert!(f.process_wheel(120, 140));
         let _ = f.drain_injections();
         assert!(f.process_wheel(120, 170));
@@ -516,16 +552,48 @@ mod tests {
     #[test]
     fn slow_reversal_after_pause_releases_cleanly() {
         let mut f = ScrollFilter::new(false, 1200, true);
-        f.process_wheel(-120, 100);
+        seed_confident_swipe(&mut f, -120, 100);
         assert!(f.process_wheel(120, 1350));
         f.resolve_expired(1450);
         assert_eq!(f.drain_injections(), vec![120]);
     }
 
     #[test]
+    fn unconfirmed_post_pause_glitch_never_traps_next_swipe() {
+        let mut f = ScrollFilter::new(false, 1200, true);
+        seed_confident_swipe(&mut f, 120, 100);
+        // Pause > 1.2s, broken encoder sends 2 wrong DOWN ticks
+        assert!(f.process_wheel(-120, 3000));
+        assert!(!f.process_wheel(-120, 3025));
+        let _ = f.drain_injections();
+        // Next swipe UP must immediately override the unconfirmed DOWN direction (zero trap!)
+        assert!(!f.process_wheel(120, 3250));
+        assert!(f.drain_injections().is_empty());
+    }
+
+    #[test]
+    fn multi_swipe_opposite_ticks_break_lock_by_5th_tick() {
+        let mut f = ScrollFilter::new(false, 1200, true);
+        seed_confident_swipe(&mut f, -120, 100);
+        // Swipe 1 UP (only 2 ticks registered by worn wheel)
+        assert!(f.process_wheel(120, 300));
+        assert!(f.process_wheel(120, 320));
+        f.resolve_expired(400);
+        let _ = f.drain_injections();
+        // Swipe 2 UP (only 2 ticks registered)
+        assert!(f.process_wheel(120, 550));
+        assert!(f.process_wheel(120, 570));
+        f.resolve_expired(650);
+        let _ = f.drain_injections();
+        // Swipe 3 UP: 5th cumulative opposite tick MUST break the DOWN lock immediately!
+        assert!(!f.process_wheel(120, 800));
+        assert!(!f.process_wheel(120, 820));
+    }
+
+    #[test]
     fn post_pause_swipe_start_glitch_is_caught_and_converted() {
         let mut f = ScrollFilter::new(false, 1200, true);
-        f.process_wheel(120, 100);
+        seed_confident_swipe(&mut f, 120, 100);
         assert!(f.process_wheel(-120, 3000));
         assert!(!f.process_wheel(120, 3070));
         assert_eq!(f.drain_injections(), vec![120]);
@@ -534,7 +602,7 @@ mod tests {
     #[test]
     fn post_pause_double_tick_reverses_immediately() {
         let mut f = ScrollFilter::new(false, 1200, true);
-        f.process_wheel(120, 100);
+        seed_confident_swipe(&mut f, 120, 100);
         assert!(f.process_wheel(-120, 3000));
         assert!(!f.process_wheel(-120, 3025));
         assert_eq!(f.drain_injections(), vec![-120]);
@@ -543,7 +611,7 @@ mod tests {
     #[test]
     fn slow_deliberate_reversal_never_trapped() {
         let mut f = ScrollFilter::new(false, 1200, true);
-        f.process_wheel(120, 100);
+        seed_confident_swipe(&mut f, 120, 100);
         assert!(f.process_wheel(-120, 500));
         f.resolve_expired(600);
         let _ = f.drain_injections();
@@ -559,7 +627,7 @@ mod tests {
     fn adaptive_timing_learns_p90_plus_margin() {
         let mut f = ScrollFilter::new(true, 250, true);
         let mut now = 100;
-        f.process_wheel(-120, now);
+        seed_confident_swipe(&mut f, -120, now);
         for gap in [40, 50, 60, 70, 80] {
             now += gap;
             assert!(f.process_wheel(120, now));
@@ -574,7 +642,7 @@ mod tests {
     fn adaptive_timing_respects_bounds() {
         let mut f = ScrollFilter::new(true, 250, true);
         let mut now = 100;
-        f.process_wheel(-120, now);
+        seed_confident_swipe(&mut f, -120, now);
         for _ in 0..5 {
             now += 8;
             f.process_wheel(120, now);
@@ -586,7 +654,7 @@ mod tests {
 
         let mut f2 = ScrollFilter::new(true, 250, true);
         now = 100;
-        f2.process_wheel(-120, now);
+        seed_confident_swipe(&mut f2, -120, now);
         for gap in [240, 260, 280] {
             for _ in 0..5 {
                 now += gap;

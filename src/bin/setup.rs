@@ -47,7 +47,7 @@ const PAYLOAD_LICENSE: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR")
 
 const PRODUCT_NAME: &str = "True Mouse Scroll";
 const FOLDER_NAME: &str = "TrueMouseScroll";
-const PRODUCT_VERSION: &str = "2.0.0";
+const PRODUCT_VERSION: &str = "2.0.1";
 const RUN_KEY_PATH: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const UNINSTALL_KEY_PATH: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\TrueMouseScroll";
 
@@ -262,6 +262,7 @@ fn uninstall() {
     if let Ok(self_exe) = std::env::current_exe() {
         if fs::copy(&self_exe, &cleanup_path).is_ok() {
             let _ = Command::new(&cleanup_path)
+                .current_dir(std::env::temp_dir())
                 .arg("--cleanup")
                 .arg(install_dir())
                 .spawn();
@@ -270,11 +271,19 @@ fn uninstall() {
 }
 
 fn cleanup_installation(requested: &str) {
-    thread::sleep(Duration::from_secs(1));
+    let _ = std::env::set_current_dir(std::env::temp_dir());
     let expected = install_dir();
     let req_path = PathBuf::from(requested);
-    if same_path(&expected, &req_path) && req_path.exists() {
-        let _ = fs::remove_dir_all(&req_path);
+    if same_path(&expected, &req_path) {
+        for _ in 0..8 {
+            thread::sleep(Duration::from_millis(400));
+            if !req_path.exists() {
+                break;
+            }
+            if fs::remove_dir_all(&req_path).is_ok() {
+                break;
+            }
+        }
     }
     if let Ok(self_exe) = std::env::current_exe() {
         let w = wide(&self_exe.to_string_lossy());

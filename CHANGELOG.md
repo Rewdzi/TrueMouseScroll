@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.1 - 2026-12-18
+
+- Fixed a wrong-direction lock bug where a short glitch burst after a pause or consecutive short swipes in the opposite direction could keep getting flipped backwards.
+- Direction now requires 3 confirmed ticks before locking, and 5 cumulative opposite ticks across swipes always break a lock.
+- Fixed the uninstaller leaving an empty install folder behind when launched from inside the install directory.
+
 ## 2.0.0 - 2026-12-18
 
 - Rewrote True Mouse Scroll and its installer in native Win32 Rust (`windows-sys`), cutting private memory usage from ~27 MB to ~2 MB.
