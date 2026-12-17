@@ -155,7 +155,7 @@ def draw_feed_panel(
     tag_tw = int(d.textlength(tag_text, font=tag_font))
     tag_x1, tag_y1 = x1 + 16, y1 + 14
     tag_x2, tag_y2 = tag_x1 + tag_tw + 28, y1 + 64
-    d.rounded_rectangle((tag_x1, tag_y1, tag_x2, tag_y2), radius=11, fill=tag_bg, outline=tag_fg, width=2)
+    d.rounded_rectangle((tag_x1, tag_y1, tag_x2, tag_y2), radius=11, fill=tag_bg)
     d.text((tag_x1 + 14, tag_y1 + 10), tag_text, font=tag_font, fill=tag_fg)
 
     text_x = tag_x2 + 16
