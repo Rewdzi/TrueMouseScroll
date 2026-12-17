@@ -20,7 +20,7 @@ Instead of freezing when a worn wheel jumps backwards, True Mouse Scroll flips w
 - [**Installer (`TrueMouseScrollSetup.exe`)**](https://github.com/Rewdzi/TrueMouseScroll/releases/latest/download/TrueMouseScrollSetup.exe) — installs for your account, starts with Windows, and includes a normal uninstaller.
 - [**Portable ZIP (`TrueMouseScroll-portable.zip`)**](https://github.com/Rewdzi/TrueMouseScroll/releases/latest/download/TrueMouseScroll-portable.zip) — extract and run `TrueMouseScroll.exe` directly.
 
-*(Windows SmartScreen may warn because releases are unsigned. You can also compile locally in two seconds by running `./build.ps1`.)*
+*(Windows SmartScreen may warn because releases are unsigned. Built in native Rust — runs at ~2 MB RAM with no runtime required. To build from source, install Rust and run `./build.ps1`.)*
 
 ## How it works
 

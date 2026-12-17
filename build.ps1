@@ -2,86 +2,33 @@ $ErrorActionPreference = 'Stop'
 $global:ProgressPreference = 'SilentlyContinue'
 
 $projectDirectory = $PSScriptRoot
-$sourcePath = Join-Path $projectDirectory 'src\TrueMouseScroll.cs'
-$installerSource = Join-Path $projectDirectory 'installer\TrueMouseScrollSetup.cs'
-$testSource = Join-Path $projectDirectory 'tests\TrueMouseScrollTests.cs'
-$iconPath = Join-Path $projectDirectory 'assets\TrueMouseScroll.ico'
+$manifestPath = Join-Path $projectDirectory 'Cargo.toml'
 $readmePath = Join-Path $projectDirectory 'README.md'
 $licensePath = Join-Path $projectDirectory 'LICENSE'
 $outputDirectory = Join-Path $projectDirectory 'dist'
 $applicationPath = Join-Path $outputDirectory 'TrueMouseScroll.exe'
 $installerPath = Join-Path $outputDirectory 'TrueMouseScrollSetup.exe'
 $portableZip = Join-Path $outputDirectory 'TrueMouseScroll-portable.zip'
-$testPath = Join-Path $outputDirectory 'TrueMouseScrollTests.exe'
 $checksumPath = Join-Path $outputDirectory 'SHA256SUMS.txt'
-$compilerCandidates = @(
-    'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe',
-    'C:\Windows\Microsoft.NET\Framework\v4.0.30319\csc.exe'
-)
-$compilerPath = $compilerCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
-
-if (-not $compilerPath) {
-    throw 'The built-in .NET Framework C# compiler was not found.'
-}
 
 New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
 
-$applicationArguments = @(
-    '/nologo',
-    '/target:winexe',
-    '/optimize+',
-    '/platform:anycpu',
-    "/win32icon:$iconPath",
-    "/out:$applicationPath",
-    '/reference:System.Windows.Forms.dll',
-    '/reference:System.Drawing.dll',
-    $sourcePath
-)
-& $compilerPath $applicationArguments
-if ($LASTEXITCODE -ne 0) {
-    throw "True Mouse Scroll compilation failed with exit code $LASTEXITCODE."
-}
-
-$testArguments = @(
-    '/nologo',
-    '/target:exe',
-    '/optimize+',
-    '/platform:anycpu',
-    '/define:TRUEMOUSESCROLL_TESTS',
-    '/main:TrueMouseScrollTests',
-    "/out:$testPath",
-    '/reference:System.Windows.Forms.dll',
-    '/reference:System.Drawing.dll',
-    $sourcePath,
-    $testSource
-)
-& $compilerPath $testArguments
-if ($LASTEXITCODE -ne 0) {
-    throw "True Mouse Scroll tests failed to compile with exit code $LASTEXITCODE."
-}
-& $testPath (Join-Path $projectDirectory 'tests\traces\faulty-wheel-sample.csv')
+cargo test --manifest-path $manifestPath --bin TrueMouseScroll
 if ($LASTEXITCODE -ne 0) {
     throw "True Mouse Scroll tests failed with exit code $LASTEXITCODE."
 }
 
-$installerArguments = @(
-    '/nologo',
-    '/target:winexe',
-    '/optimize+',
-    '/platform:anycpu',
-    "/win32icon:$iconPath",
-    "/out:$installerPath",
-    '/reference:System.Windows.Forms.dll',
-    '/reference:System.Drawing.dll',
-    "/resource:$applicationPath,TrueMouseScroll.Payload.exe",
-    "/resource:$readmePath,TrueMouseScroll.Payload.README.md",
-    "/resource:$licensePath,TrueMouseScroll.Payload.LICENSE",
-    $installerSource
-)
-& $compilerPath $installerArguments
+cargo build --release --manifest-path $manifestPath --bin TrueMouseScroll
 if ($LASTEXITCODE -ne 0) {
-    throw "Installer compilation failed with exit code $LASTEXITCODE."
+    throw "True Mouse Scroll build failed with exit code $LASTEXITCODE."
 }
+Copy-Item -LiteralPath (Join-Path $projectDirectory 'target\release\TrueMouseScroll.exe') -Destination $applicationPath -Force
+
+cargo build --release --manifest-path $manifestPath --bin TrueMouseScrollSetup
+if ($LASTEXITCODE -ne 0) {
+    throw "True Mouse Scroll Setup build failed with exit code $LASTEXITCODE."
+}
+Copy-Item -LiteralPath (Join-Path $projectDirectory 'target\release\TrueMouseScrollSetup.exe') -Destination $installerPath -Force
 
 $stagingDirectory = Join-Path $outputDirectory 'portable-package'
 New-Item -ItemType Directory -Path $stagingDirectory -Force | Out-Null
