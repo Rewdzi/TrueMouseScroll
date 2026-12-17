@@ -13,14 +13,14 @@ using Microsoft.Win32;
 [assembly: AssemblyCompany("Rewdzi")]
 [assembly: AssemblyProduct("True Mouse Scroll")]
 [assembly: AssemblyCopyright("Copyright © 2026 Rewdzi")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.0.1.0")]
+[assembly: AssemblyFileVersion("1.0.1.0")]
 
 internal static class TrueMouseScrollSetup
 {
     private const string ProductName = "True Mouse Scroll";
     private const string FolderName = "TrueMouseScroll";
-    private const string ProductVersion = "1.0.0";
+    private const string ProductVersion = "1.0.1";
     private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string UninstallKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\TrueMouseScroll";
 

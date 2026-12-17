@@ -15,8 +15,8 @@ using Microsoft.Win32;
 [assembly: AssemblyCompany("Rewdzi")]
 [assembly: AssemblyProduct("True Mouse Scroll")]
 [assembly: AssemblyCopyright("Copyright © 2026 Rewdzi")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.0.1.0")]
+[assembly: AssemblyFileVersion("1.0.1.0")]
 
 internal static class TrueMouseScroll
 {
@@ -201,7 +201,17 @@ internal static class TrueMouseScroll
             ContextMenuStrip = menu,
             Visible = true
         };
-        trayIcon.DoubleClick += delegate { ShowDiagnostics(); };
+        trayIcon.MouseUp += delegate(object sender, MouseEventArgs args)
+        {
+            if (args.Button == MouseButtons.Left)
+            {
+                MethodInfo showMenu = typeof(NotifyIcon).GetMethod("ShowContextMenu", BindingFlags.Instance | BindingFlags.NonPublic);
+                if (showMenu != null)
+                    showMenu.Invoke(trayIcon, null);
+                else
+                    menu.Show(Cursor.Position);
+            }
+        };
 
         statusTimer = new System.Windows.Forms.Timer { Interval = 1000 };
         statusTimer.Tick += delegate

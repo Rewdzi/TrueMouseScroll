@@ -21,11 +21,9 @@ jobs:
         with:
           generate_release_notes: true
           body: |
-            True Mouse Scroll fixes worn mouse wheels that jump in the opposite direction while scrolling. Instead of freezing on glitch ticks, it flips wrong-direction ticks straight back into your true scroll direction in real time.
+            Stops a worn Windows mouse wheel from randomly scrolling the wrong way.
 
-            **Recommended:** download `TrueMouseScrollSetup.exe`. It installs without administrator rights, starts automatically on sign-in, and includes a normal uninstaller. Use `TrueMouseScroll-portable.zip` if you prefer a portable copy.
-
-            No AutoHotkey. No administrator rights. No telemetry.
+            **Recommended:** download `TrueMouseScrollSetup.exe` (starts with Windows and includes a normal uninstaller), or `TrueMouseScroll-portable.zip` for a portable copy. Easy one-click pause from the taskbar button.
           files: |
             dist/TrueMouseScrollSetup.exe
             dist/TrueMouseScroll-portable.zip

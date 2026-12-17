@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.1 - 2026-12-18
+
+- Left-clicking the taskbar tray icon now opens the menu (in addition to right-click).
+- Simplified README and added tip for apps running as Administrator.
+
 ## 1.0.0 - 2026-12-18
 
 - Initial release of **True Mouse Scroll**.
