@@ -134,7 +134,6 @@ def draw_feed_panel(
     tag_fg: str,
     header_tint: str,
     title: str,
-    subtitle: str,
     scroll_pos: float,
     accent: str,
     badge_text: str = "",
@@ -142,29 +141,26 @@ def draw_feed_panel(
     badge_fg: str = "",
     badge_icon: str = "",
     flash_outline: str = "",
-    direction_up: bool = False,
 ) -> None:
     x1, y1, x2, y2 = box
     d.rounded_rectangle(box, radius=16, fill="#0f172a")
 
-    # Tinted panel header with large BEFORE / AFTER pill on the left and stacked title + subtitle to its right
-    d.rounded_rectangle((x1 + 2, y1 + 2, x2 - 2, y1 + 78), radius=14, fill=header_tint)
-    d.rectangle((x1 + 2, y1 + 58, x2 - 2, y1 + 78), fill=header_tint)
+    # Clean, high-contrast panel header: large BEFORE/AFTER pill + large centered title (no tiny subtitle)
+    d.rounded_rectangle((x1 + 2, y1 + 2, x2 - 2, y1 + 74), radius=14, fill=header_tint)
+    d.rectangle((x1 + 2, y1 + 54, x2 - 2, y1 + 74), fill=header_tint)
 
-    tag_font = load_font(FONT_UI_BOLD, 22)
+    tag_font = load_font(FONT_UI_BOLD, 24)
     tag_tw = int(d.textlength(tag_text, font=tag_font))
-    tag_x1, tag_y1 = x1 + 16, y1 + 14
-    tag_x2, tag_y2 = tag_x1 + tag_tw + 28, y1 + 64
+    tag_x1, tag_y1 = x1 + 16, y1 + 12
+    tag_x2, tag_y2 = tag_x1 + tag_tw + 30, y1 + 62
     d.rounded_rectangle((tag_x1, tag_y1, tag_x2, tag_y2), radius=11, fill=tag_bg)
-    d.text((tag_x1 + 14, tag_y1 + 10), tag_text, font=tag_font, fill=tag_fg)
+    d.text((tag_x1 + 15, tag_y1 + 9), tag_text, font=tag_font, fill=tag_fg)
 
-    text_x = tag_x2 + 16
-    d.text((text_x, y1 + 14), title, font=load_font(FONT_UI_BOLD, 20), fill="#f8fafc")
-    d.text((text_x, y1 + 43), subtitle, font=load_font(FONT_UI, 13), fill="#cbd5e1")
+    d.text((tag_x2 + 18, y1 + 21), title, font=load_font(FONT_UI_BOLD, 24), fill="#f8fafc")
 
     # Scrollable feed cards rendered onto clipped viewport (3-card cycle = 198px for seamless loop)
-    vp_top = y1 + 90
-    vp_bot = y2 - 62
+    vp_top = y1 + 86
+    vp_bot = y2 - 66
     vp_left = x1 + 16
     vp_w = (x2 - 34) - vp_left
     vp_h = vp_bot - vp_top
@@ -196,25 +192,25 @@ def draw_feed_panel(
     track_x1, track_x2 = x2 - 20, x2 - 12
     d.rounded_rectangle((track_x1, vp_top, track_x2, vp_bot), radius=4, fill="#1e293b")
     track_h = vp_bot - vp_top
-    thumb_h = 58
+    thumb_h = 60
     norm = max(0.0, min(1.0, scroll_pos / 396.0))
     thumb_y = vp_top + norm * (track_h - thumb_h)
     d.rounded_rectangle((track_x1, int(thumb_y), track_x2, int(thumb_y + thumb_h)), radius=4, fill=accent)
 
-    # Bottom status pill inside panel
+    # Bold, glanceable bottom status pill
     if badge_text:
-        d.rounded_rectangle((x1 + 18, y2 - 52, x2 - 18, y2 - 14), radius=10, fill=badge_bg)
+        d.rounded_rectangle((x1 + 16, y2 - 56, x2 - 16, y2 - 14), radius=10, fill=badge_bg)
         tx = x1 + 34
         if badge_icon == "x":
-            ix, iy = x1 + 34, y2 - 33
-            d.line((ix, iy - 6, ix + 12, iy + 6), fill=badge_fg, width=3)
-            d.line((ix + 12, iy - 6, ix, iy + 6), fill=badge_fg, width=3)
-            tx = x1 + 56
+            ix, iy = x1 + 34, y2 - 35
+            d.line((ix, iy - 7, ix + 14, iy + 7), fill=badge_fg, width=3)
+            d.line((ix + 14, iy - 7, ix, iy + 7), fill=badge_fg, width=3)
+            tx = x1 + 60
         elif badge_icon == "check":
-            ix, iy = x1 + 33, y2 - 33
-            d.line([(ix, iy), (ix + 5, iy + 5), (ix + 14, iy - 6)], fill=badge_fg, width=3, joint="curve")
-            tx = x1 + 56
-        d.text((tx, y2 - 44), badge_text, font=load_font(FONT_UI_BOLD, 18), fill=badge_fg)
+            ix, iy = x1 + 33, y2 - 35
+            d.line([(ix, iy), (ix + 6, iy + 6), (ix + 16, iy - 7)], fill=badge_fg, width=3, joint="curve")
+            tx = x1 + 60
+        d.text((tx, y2 - 48), badge_text, font=load_font(FONT_UI_BOLD, 20), fill=badge_fg)
 
     # Panel border drawn last so flash highlight wraps evenly
     outline_col = flash_outline if flash_outline else "#334155"
@@ -223,13 +219,11 @@ def draw_feed_panel(
 
 
 def render_before_after_gif() -> None:
-    """Render a smooth, half-second-per-step continuous downward scroll comparison GIF."""
-    w, h = 1040, 580
+    """Render a clean, sentence-free continuous downward scroll comparison GIF."""
+    w, h = 1040, 560
     frames = []
 
     # 8 steps, 14 frames/step @ 40ms = 560ms per step (4.48s seamless loop, 25 FPS).
-    # Right (AFTER): constant smooth +49.5px/step = +396px (2 exact 198px card cycles).
-    # Left (BEFORE): +49.5px on 6 DOWN steps, -49.5px on 2 WRONG UP steps = +198px (1 exact cycle).
     steps = [
         ("DOWN", +49.5, +49.5, False),
         ("DOWN", +49.5, +49.5, False),
@@ -252,24 +246,20 @@ def render_before_after_gif() -> None:
         true_pos += td
 
         for f in range(frames_per_step):
-            # Linear continuous motion so right panel glides with zero stop-start choppiness
             t = (f + 1) / float(frames_per_step)
             cur_true = start_true + td * t
-            # Left panel glides normally on DOWN, snaps briskly backwards on WRONG UP
             left_t = ease_out_cubic(min(1.0, t * 1.4)) if is_glitch else t
             cur_raw = start_raw + rd * left_t
 
             img = Image.new("RGB", (w, h), "#090f1d")
             d = ImageDraw.Draw(img)
 
-            # Top header
-            d.text((34, 18), "True Mouse Scroll", font=load_font(FONT_UI_BOLD, 28), fill="#f8fafc")
-            d.text((34, 54), "Stops a worn mouse wheel from randomly jumping the wrong way",
-                   font=load_font(FONT_UI, 16), fill="#94a3b8")
+            # Minimalist bold top header (no small subtitle sentence)
+            d.text((34, 18), "True Mouse Scroll", font=load_font(FONT_UI_BOLD, 32), fill="#f8fafc")
 
-            # Constant user direction badge
-            d.rounded_rectangle((w - 284, 22, w - 34, 64), radius=12, fill="#0c2d48", outline="#38bdf8", width=2)
-            d.text((w - 256, 32), "▼  USER SCROLLING DOWN", font=load_font(FONT_UI_BOLD, 16), fill="#7dd3fc")
+            # Bold user-direction pill on top right
+            d.rounded_rectangle((w - 280, 18, w - 34, 62), radius=12, fill="#0c2d48", outline="#38bdf8", width=2)
+            d.text((w - 252, 27), "▼  SCROLLING DOWN", font=load_font(FONT_UI_BOLD, 19), fill="#7dd3fc")
 
             prev_was_glitch = step_idx > 0 and steps[step_idx - 1][3]
             show_glitch_badge = is_glitch or (prev_was_glitch and f < frames_per_step // 2)
@@ -282,8 +272,8 @@ def render_before_after_gif() -> None:
                 left_flash = "#ef4444" if is_glitch else ""
                 right_flash = "#10b981" if is_glitch else ""
             else:
-                left_badge = "Scrolling down"
-                right_badge = "Scrolling down"
+                left_badge = "▼  Down"
+                right_badge = "▼  Down"
                 left_bg = right_bg = "#162235"
                 left_fg = "#94a3b8"
                 right_fg = "#6ee7b7"
@@ -291,29 +281,24 @@ def render_before_after_gif() -> None:
                 left_flash = right_flash = ""
 
             draw_feed_panel(
-                img, d, (34, 90, 504, 488),
+                img, d, (34, 78, 504, 468),
                 "BEFORE", "#991b1b", "#fef2f2", "#261621",
-                "Broken Mouse Wheel",
-                "Randomly jumps UP while scrolling down",
+                "Broken Wheel",
                 cur_raw, "#ef4444",
                 left_badge, left_bg, left_fg, left_icon, left_flash,
-                direction_up=is_glitch,
             )
             draw_feed_panel(
-                img, d, (536, 90, 1006, 488),
+                img, d, (536, 78, 1006, 468),
                 "AFTER", "#065f46", "#ecfdf5", "#132a27",
-                "With True Mouse Scroll",
-                "Fixes wrong jumps — keeps scrolling smoothly",
+                "True Mouse Scroll",
                 cur_true, "#10b981",
                 right_badge, right_bg, right_fg, right_icon, right_flash,
-                direction_up=False,
             )
 
-            # Bottom mouse scroll direction timeline
-            d.text((28, 514), "Mouse scroll direction:", font=load_font(FONT_UI_BOLD, 14), fill="#64748b")
-            start_x = 224
-            spacing = 107
-            d.line((start_x, 524, start_x + 7 * spacing, 524), fill="#334155", width=2)
+            # Full-width centered timeline with large legible labels (no small side label)
+            start_x = 84
+            spacing = 124
+            d.line((start_x, 500, start_x + 7 * spacing, 500), fill="#334155", width=3)
             for i, (s_lbl, _, _, g) in enumerate(steps):
                 cx = start_x + i * spacing
                 active = i == step_idx
@@ -324,11 +309,11 @@ def render_before_after_gif() -> None:
                 else:
                     dot_col = "#2dd4bf" if (active or passed) else "#334155"
                     txt_col = "#f8fafc" if active else "#94a3b8"
-                r = 10 if active else 7
-                d.ellipse((cx - r, 524 - r, cx + r, 524 + r), fill=dot_col, outline="#f8fafc" if active else None, width=2 if active else 0)
-                fnt = load_font(FONT_UI_BOLD if active else FONT_UI, 13)
+                r = 12 if active else 8
+                d.ellipse((cx - r, 500 - r, cx + r, 500 + r), fill=dot_col, outline="#f8fafc" if active else None, width=2 if active else 0)
+                fnt = load_font(FONT_UI_BOLD if active else FONT_UI, 16)
                 tw = d.textlength(s_lbl, font=fnt)
-                d.text((cx - tw / 2, 542), s_lbl, font=fnt, fill=txt_col)
+                d.text((cx - tw / 2, 520), s_lbl, font=fnt, fill=txt_col)
 
             frames.append(img.quantize(colors=128, method=Image.Quantize.MEDIANCUT))
 
