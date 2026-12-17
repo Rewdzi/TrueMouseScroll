@@ -1,0 +1,3 @@
+# Exclude documentation asset generator and build script from GitHub language stats
+tools/** linguist-documentation
+build.ps1 linguist-vendored

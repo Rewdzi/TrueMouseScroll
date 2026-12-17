@@ -315,16 +315,23 @@ def render_before_after_gif() -> None:
                 tw = d.textlength(s_lbl, font=fnt)
                 d.text((cx - tw / 2, 520), s_lbl, font=fnt, fill=txt_col)
 
-            frames.append(img.quantize(colors=128, method=Image.Quantize.MEDIANCUT))
+            frames.append(img)
 
-    frames[0].save(
+    # Shared palette with zero dithering produces crisp flat UI colors and ~10x smaller GIF
+    palette_src = Image.new("RGB", (w, h * 2))
+    palette_src.paste(frames[0], (0, 0))
+    palette_src.paste(frames[2 * frames_per_step + 4], (0, h))
+    palette = palette_src.quantize(colors=64, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+    q_frames = [fr.quantize(palette=palette, dither=Image.Dither.NONE) for fr in frames]
+
+    q_frames[0].save(
         ASSETS / "demo.gif",
         save_all=True,
-        append_images=frames[1:],
+        append_images=q_frames[1:],
         duration=40,
         loop=0,
         optimize=True,
-        disposal=2,
+        disposal=1,
     )
 
 
