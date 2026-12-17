@@ -214,7 +214,7 @@ def draw_feed_panel(
             ix, iy = x1 + 33, y2 - 33
             d.line([(ix, iy), (ix + 5, iy + 5), (ix + 14, iy - 6)], fill=badge_fg, width=3, joint="curve")
             tx = x1 + 56
-        d.text((tx, y2 - 43), badge_text, font=load_font(FONT_UI_BOLD, 16), fill=badge_fg)
+        d.text((tx, y2 - 44), badge_text, font=load_font(FONT_UI_BOLD, 18), fill=badge_fg)
 
     # Panel border drawn last so flash highlight wraps evenly
     outline_col = flash_outline if flash_outline else "#334155"
@@ -271,14 +271,19 @@ def render_before_after_gif() -> None:
             d.rounded_rectangle((w - 284, 22, w - 34, 64), radius=12, fill="#0c2d48", outline="#38bdf8", width=2)
             d.text((w - 256, 32), "▼  USER SCROLLING DOWN", font=load_font(FONT_UI_BOLD, 16), fill="#7dd3fc")
 
-            if is_glitch:
-                left_badge = "Glitch! Jumped UP instead of down"
-                right_badge = "Fixed — kept scrolling DOWN smoothly"
-                left_bg, left_fg, left_icon, left_flash = "#450a0a", "#fca5a5", "x", "#ef4444"
-                right_bg, right_fg, right_icon, right_flash = "#064e3b", "#6ee7b7", "check", "#10b981"
+            prev_was_glitch = step_idx > 0 and steps[step_idx - 1][3]
+            show_glitch_badge = is_glitch or (prev_was_glitch and f < frames_per_step // 2)
+
+            if show_glitch_badge:
+                left_badge = "Jumped UP!"
+                right_badge = "Fixed → DOWN"
+                left_bg, left_fg, left_icon = "#450a0a", "#fca5a5", "x"
+                right_bg, right_fg, right_icon = "#064e3b", "#6ee7b7", "check"
+                left_flash = "#ef4444" if is_glitch else ""
+                right_flash = "#10b981" if is_glitch else ""
             else:
                 left_badge = "Scrolling down"
-                right_badge = "Scrolling down smoothly"
+                right_badge = "Scrolling down"
                 left_bg = right_bg = "#162235"
                 left_fg = "#94a3b8"
                 right_fg = "#6ee7b7"
