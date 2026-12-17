@@ -8,7 +8,7 @@ fn main() {
         let mut res = winresource::WindowsResource::new();
         res.set_icon("assets/TrueMouseScroll.ico");
         res.set("ProductName", "True Mouse Scroll");
-        res.set("FileDescription", "Stops a worn Windows mouse wheel from randomly scrolling the wrong way");
+        res.set("FileDescription", "True Mouse Scroll");
         res.set("CompanyName", "Rewdzi");
         res.set("LegalCopyright", "Copyright (c) 2026 Rewdzi");
         res.compile().expect("failed to compile Windows icon/version resource");

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.3 - 2026-12-18
+
+- Set executable `FileDescription` to `True Mouse Scroll` so Windows Task Manager displays the app name instead of the tagline.
+
 ## 2.0.2 - 2026-12-18
 
 - Increased the post-pause guard window from 95 ms to 125 ms to catch slower swipe-start glitches after a pause.
