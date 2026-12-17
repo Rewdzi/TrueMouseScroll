@@ -147,20 +147,23 @@ def draw_feed_panel(
     x1, y1, x2, y2 = box
     d.rounded_rectangle(box, radius=16, fill="#0f172a")
 
-    # Tinted panel header with bold BEFORE / AFTER pill
-    d.rounded_rectangle((x1 + 2, y1 + 2, x2 - 2, y1 + 74), radius=14, fill=header_tint)
-    d.rectangle((x1 + 2, y1 + 56, x2 - 2, y1 + 74), fill=header_tint)
+    # Tinted panel header with large BEFORE / AFTER pill on the left and stacked title + subtitle to its right
+    d.rounded_rectangle((x1 + 2, y1 + 2, x2 - 2, y1 + 78), radius=14, fill=header_tint)
+    d.rectangle((x1 + 2, y1 + 58, x2 - 2, y1 + 78), fill=header_tint)
 
-    tag_font = load_font(FONT_UI_BOLD, 13)
-    tag_w = int(d.textlength(tag_text, font=tag_font)) + 22
-    d.rounded_rectangle((x1 + 18, y1 + 15, x1 + 18 + tag_w, y1 + 39), radius=8, fill=tag_bg)
-    d.text((x1 + 29, y1 + 18), tag_text, font=tag_font, fill=tag_fg)
+    tag_font = load_font(FONT_UI_BOLD, 22)
+    tag_tw = int(d.textlength(tag_text, font=tag_font))
+    tag_x1, tag_y1 = x1 + 16, y1 + 14
+    tag_x2, tag_y2 = tag_x1 + tag_tw + 28, y1 + 64
+    d.rounded_rectangle((tag_x1, tag_y1, tag_x2, tag_y2), radius=11, fill=tag_bg, outline=tag_fg, width=2)
+    d.text((tag_x1 + 14, tag_y1 + 10), tag_text, font=tag_font, fill=tag_fg)
 
-    d.text((x1 + 28 + tag_w, y1 + 13), title, font=load_font(FONT_UI_BOLD, 20), fill="#f8fafc")
-    d.text((x1 + 18, y1 + 45), subtitle, font=load_font(FONT_UI, 13), fill="#cbd5e1")
+    text_x = tag_x2 + 16
+    d.text((text_x, y1 + 14), title, font=load_font(FONT_UI_BOLD, 20), fill="#f8fafc")
+    d.text((text_x, y1 + 43), subtitle, font=load_font(FONT_UI, 13), fill="#cbd5e1")
 
     # Scrollable feed cards rendered onto clipped viewport (3-card cycle = 198px for seamless loop)
-    vp_top = y1 + 86
+    vp_top = y1 + 90
     vp_bot = y2 - 62
     vp_left = x1 + 16
     vp_w = (x2 - 34) - vp_left
@@ -301,10 +304,10 @@ def render_before_after_gif() -> None:
                 direction_up=False,
             )
 
-            # Bottom mouse signal timeline
-            d.text((34, 514), "Mouse wheel signal:", font=load_font(FONT_UI_BOLD, 14), fill="#64748b")
-            start_x = 204
-            spacing = 110
+            # Bottom mouse scroll direction timeline
+            d.text((28, 514), "Mouse scroll direction:", font=load_font(FONT_UI_BOLD, 14), fill="#64748b")
+            start_x = 224
+            spacing = 107
             d.line((start_x, 524, start_x + 7 * spacing, 524), fill="#334155", width=2)
             for i, (s_lbl, _, _, g) in enumerate(steps):
                 cx = start_x + i * spacing
