@@ -318,7 +318,7 @@ def render_before_after_gif() -> None:
             frames.append(img.quantize(colors=128, method=Image.Quantize.MEDIANCUT))
 
     frames[0].save(
-        ASSETS / "before-after.gif",
+        ASSETS / "demo.gif",
         save_all=True,
         append_images=frames[1:],
         duration=40,
@@ -333,4 +333,4 @@ if __name__ == "__main__":
     render_icon()
     render_diagnostics()
     render_before_after_gif()
-    print("Rendered TrueMouseScroll.png, TrueMouseScroll.ico, diagnostics.png, and before-after.gif")
+    print("Rendered TrueMouseScroll.png, TrueMouseScroll.ico, diagnostics.png, and demo.gif")

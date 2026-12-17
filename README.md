@@ -12,7 +12,7 @@
 Instead of freezing when a worn wheel jumps backwards, True Mouse Scroll flips wrong-direction jumps back into the direction you are scrolling. Easy one-click pause from the taskbar button.
 
 <p align="center">
-  <img src="assets/before-after.gif" width="880" alt="Before and after comparison showing a worn mouse wheel jumping up on the left versus True Mouse Scroll keeping downward scrolling smooth on the right">
+  <img src="assets/demo.gif" width="880" alt="Before and after comparison showing a worn mouse wheel jumping up on the left versus True Mouse Scroll keeping downward scrolling smooth on the right">
 </p>
 
 ## Download
