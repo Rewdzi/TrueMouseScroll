@@ -1,0 +1,32 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build release assets
+        shell: pwsh
+        run: ./build.ps1
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v3
+        with:
+          generate_release_notes: true
+          body: |
+            True Mouse Scroll fixes worn mouse wheels that jump in the opposite direction while scrolling. Instead of freezing on glitch ticks, it flips wrong-direction ticks straight back into your true scroll direction in real time.
+
+            **Recommended:** download `TrueMouseScrollSetup.exe`. It installs without administrator rights, starts automatically on sign-in, and includes a normal uninstaller. Use `TrueMouseScroll-portable.zip` if you prefer a portable copy.
+
+            No AutoHotkey. No administrator rights. No telemetry.
+          files: |
+            dist/TrueMouseScrollSetup.exe
+            dist/TrueMouseScroll-portable.zip
+            dist/SHA256SUMS.txt

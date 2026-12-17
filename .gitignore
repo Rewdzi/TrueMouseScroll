@@ -1,0 +1,10 @@
+# Build outputs
+dist/
+*.exe
+*.zip
+
+# Editor and Python cache files
+.vs/
+*.user
+*.tmp
+__pycache__/
