@@ -7,9 +7,9 @@
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-green.svg"></a>
 </p>
 
-**Stops a worn Windows mouse wheel from randomly scrolling the wrong way.**
+**Stops a worn mouse wheel from randomly scrolling the wrong way.**
 
-Instead of freezing when a worn wheel jumps backwards, True Mouse Scroll flips wrong-direction jumps back into the direction you are scrolling. Easy one-click pause from the taskbar button.
+Fixes jumpy, bouncing, or erratic scroll wheels caused by worn rotary encoders (common on Logitech, Razer, and other mice). Flips wrong-direction jumps back into the way you are scrolling, with one-click pause from the taskbar.
 
 <p align="center">
   <img src="assets/demo.gif" width="880" alt="Before and after comparison showing a worn mouse wheel jumping up on the left versus True Mouse Scroll keeping downward scrolling smooth on the right">
@@ -17,22 +17,12 @@ Instead of freezing when a worn wheel jumps backwards, True Mouse Scroll flips w
 
 ## Download
 
-- [**Installer (`TrueMouseScrollSetup.exe`)**](https://github.com/Rewdzi/TrueMouseScroll/releases/latest/download/TrueMouseScrollSetup.exe) — installs for your account, starts with Windows, and includes a normal uninstaller.
-- [**Portable ZIP (`TrueMouseScroll-portable.zip`)**](https://github.com/Rewdzi/TrueMouseScroll/releases/latest/download/TrueMouseScroll-portable.zip) — extract and run `TrueMouseScroll.exe` directly.
+- [**Installer (`TrueMouseScrollSetup.exe`)**](https://github.com/Rewdzi/TrueMouseScroll/releases/latest/download/TrueMouseScrollSetup.exe) — starts with Windows and includes an uninstaller.
+- [**Portable ZIP (`TrueMouseScroll-portable.zip`)**](https://github.com/Rewdzi/TrueMouseScroll/releases/latest/download/TrueMouseScroll-portable.zip) — extract and run `TrueMouseScroll.exe`.
 
-*(Windows SmartScreen may warn because releases are unsigned. Built in native Rust — runs at ~2 MB RAM with no runtime required. To build from source, install Rust and run `./build.ps1`.)*
+*(Windows SmartScreen may warn because releases are unsigned. Native Rust, ~2 MB RAM. To build from source, install Rust, open PowerShell in the project folder, and run `powershell -ExecutionPolicy Bypass -File build.ps1`.)*
 
-## How it works
+## Usage
 
-- **Flips wrong jumps instead of freezing:** Any accidental reverse scroll while you are scrolling is flipped 1-for-1 into your current direction.
-- **Natural direction changes:** Pause for ~1.2 seconds (adjustable) to reverse with a single click, or flick 3+ clicks the other way to reverse immediately.
-- **Left-click or right-click the taskbar icon:** Pause/resume for games, toggle auto-fix, change the reverse wait time (`0.5`–`1.5` sec), or view the live scroll log.
-
-## Notes
-
-- **Apps running as Administrator:** Windows blocks non-admin tools from affecting admin windows. If you need it inside an admin app, right-click `TrueMouseScroll.exe`, open **Properties -> Compatibility**, and check **Run this program as an administrator**.
-- **Anti-cheat games:** Use **Exit** from the taskbar menu before launching games with strict kernel anti-cheat.
-
-## License
-
-MIT License — see [LICENSE](LICENSE). Created and maintained by **Rewdzi** (originally based on MIT-licensed ScrollRevive).
+- **Click the taskbar icon** (left or right click) to pause/resume for games, change the reverse wait time (`0.5`–`1.5` sec), or view the live scroll log.
+- **Admin apps:** Windows blocks non-admin tools from affecting admin windows. Right-click `TrueMouseScroll.exe`, open **Properties**, **Compatibility**, and check **Run this program as an administrator** if needed.
