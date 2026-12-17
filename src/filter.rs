@@ -10,7 +10,11 @@ pub const SUSTAINED_REVERSAL_TICKS: usize = 3;
 pub const CUMULATIVE_REVERSAL_TICKS: usize = 5;
 pub const CONFIDENCE_TICKS: usize = 3;
 pub const HOLD_CONFIRM_MS: i64 = 65;
-pub const POST_PAUSE_GUARD_MS: i64 = 95;
+pub const POST_PAUSE_GUARD_MS: i64 = 125;
+pub const SWIPE_GAP_MS: i64 = 140;
+pub const SWIPE_FINISH_MS: i64 = 110;
+pub const SWIPE_TARGET_TICKS: usize = 6;
+pub const MAX_SWIPE_TOPUP_TICKS: usize = 3;
 pub const HISTORY_CAPACITY: usize = 100;
 pub const BOUNCE_SAMPLE_CAPACITY: usize = 32;
 
@@ -39,12 +43,17 @@ struct PendingItem {
 pub struct ScrollFilter {
     pub adaptive_mode: bool,
     pub forward_convert_mode: bool,
+    pub swipe_fill_mode: bool,
     pub manual_lock_ms: i32,
     pub adaptive_lock_ms: i32,
     last_accepted_dir: i32,
     last_accepted_at: i64,
     dir_confidence_ticks: usize,
     cumulative_opposite_ticks: usize,
+    swipe_ticks: usize,
+    swipe_had_glitch: bool,
+    swipe_last_at: i64,
+    swipe_last_abs_delta: i32,
     last_raw_at: i64,
     pending: Vec<PendingItem>,
     pending_dir: i32,
@@ -66,12 +75,17 @@ impl ScrollFilter {
         Self {
             adaptive_mode,
             forward_convert_mode,
+            swipe_fill_mode: false,
             manual_lock_ms,
             adaptive_lock_ms: 250,
             last_accepted_dir: 0,
             last_accepted_at: 0,
             dir_confidence_ticks: 0,
             cumulative_opposite_ticks: 0,
+            swipe_ticks: 0,
+            swipe_had_glitch: false,
+            swipe_last_at: 0,
+            swipe_last_abs_delta: 120,
             last_raw_at: 0,
             pending: Vec::with_capacity(4),
             pending_dir: 0,
@@ -102,8 +116,24 @@ impl ScrollFilter {
         self.last_accepted_at = 0;
         self.dir_confidence_ticks = 0;
         self.cumulative_opposite_ticks = 0;
+        self.reset_swipe_state();
         self.injections.clear();
         self.clear_pending();
+    }
+
+    fn reset_swipe_state(&mut self) {
+        self.swipe_ticks = 0;
+        self.swipe_had_glitch = false;
+        self.swipe_last_at = 0;
+    }
+
+    fn needs_swipe_topup(&self) -> bool {
+        self.swipe_fill_mode
+            && self.forward_convert_mode
+            && self.swipe_had_glitch
+            && self.last_accepted_dir != 0
+            && self.swipe_ticks > 0
+            && self.swipe_ticks < SWIPE_TARGET_TICKS
     }
 
     pub fn reset_diagnostics(&mut self) {
@@ -121,20 +151,33 @@ impl ScrollFilter {
     }
 
     pub fn has_pending_work(&self) -> bool {
-        !self.pending.is_empty() || !self.injections.is_empty()
+        !self.pending.is_empty() || !self.injections.is_empty() || self.needs_swipe_topup()
     }
 
     pub fn next_hold_wait_ms(&self, now: i64) -> Option<u32> {
-        if self.pending.is_empty() {
-            return None;
-        }
-        let limit = if self.pending_after_pause {
-            POST_PAUSE_GUARD_MS
+        let pending_wait = if self.pending.is_empty() {
+            None
         } else {
-            HOLD_CONFIRM_MS
+            let limit = if self.pending_after_pause {
+                POST_PAUSE_GUARD_MS
+            } else {
+                HOLD_CONFIRM_MS
+            };
+            let rem = limit - (now - self.pending_at);
+            Some(if rem <= 0 { 0 } else { rem as u32 })
         };
-        let remaining = limit - (now - self.pending_at);
-        Some(if remaining <= 0 { 0 } else { remaining as u32 })
+        let topup_wait = if self.needs_swipe_topup() {
+            let rem = SWIPE_FINISH_MS - (now - self.swipe_last_at);
+            Some(if rem <= 0 { 0 } else { rem as u32 })
+        } else {
+            None
+        };
+        match (pending_wait, topup_wait) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        }
     }
 
     pub fn drain_injections(&mut self) -> Vec<i32> {
@@ -150,6 +193,19 @@ impl ScrollFilter {
         if !self.pending.is_empty() && now - self.pending_at >= limit {
             self.flush_pending_on_expiry();
         }
+        if self.pending.is_empty()
+            && self.needs_swipe_topup()
+            && now - self.swipe_last_at >= SWIPE_FINISH_MS
+        {
+            let missing = (SWIPE_TARGET_TICKS - self.swipe_ticks).min(MAX_SWIPE_TOPUP_TICKS);
+            let step = self.last_accepted_dir * self.swipe_last_abs_delta.max(1);
+            for _ in 0..missing {
+                self.injections.push_back(step);
+                self.total_converted += 1;
+            }
+            self.swipe_ticks += missing;
+            self.swipe_had_glitch = false;
+        }
     }
 
     /// Returns `true` if the raw wheel event should be suppressed from passing directly.
@@ -160,6 +216,12 @@ impl ScrollFilter {
         }
 
         self.resolve_expired(now);
+        if self.swipe_last_at == 0 || now - self.swipe_last_at >= SWIPE_GAP_MS {
+            self.swipe_ticks = 0;
+            self.swipe_had_glitch = false;
+        }
+        self.swipe_last_at = now;
+        self.swipe_last_abs_delta = delta.abs();
         let active_lock = self.active_lock_ms();
         self.event_seq += 1;
         let seq = self.event_seq;
@@ -189,12 +251,14 @@ impl ScrollFilter {
         if self.last_accepted_dir == 0 {
             ev.outcome = "accepted: initial".to_string();
             self.accept_direction(direction, now, 1);
+            self.swipe_ticks += 1;
         } else if direction == self.last_accepted_dir {
             if !self.pending.is_empty() {
                 self.flush_pending_as_glitch(true);
             }
             ev.outcome = "accepted: continuing".to_string();
             self.accept_direction(direction, now, 1);
+            self.swipe_ticks += 1;
         } else {
             let since_accepted = now - self.last_accepted_at;
             ev.opposition_gap_ms = since_accepted.clamp(0, i32::MAX as i64) as i32;
@@ -205,6 +269,8 @@ impl ScrollFilter {
                 self.clear_pending();
                 ev.outcome = "accepted: unconfirmed direction override".to_string();
                 self.accept_direction(direction, now, 1);
+                self.swipe_ticks = 1;
+                self.swipe_had_glitch = false;
             } else if since_accepted >= active_lock as i64 && self.pending.is_empty() {
                 self.pending.push(PendingItem {
                     history_seq: seq,
@@ -257,6 +323,8 @@ impl ScrollFilter {
                     // Post-pause 2-tick reversal starts at 2 ticks (needs 1 more real tick for full lock confidence)
                     let seed_ticks = if was_after_pause { held_len + 1 } else { CONFIDENCE_TICKS };
                     self.accept_direction(direction, now, seed_ticks);
+                    self.swipe_ticks = held_len + 1;
+                    self.swipe_had_glitch = false;
                 } else if !self.pending_after_pause
                     && new_count == 1
                     && self.forward_convert_mode
@@ -266,6 +334,8 @@ impl ScrollFilter {
                         .push_back(self.last_accepted_dir * delta.abs());
                     ev.instant_converted = true;
                     self.total_converted += 1;
+                    self.swipe_ticks += 1;
+                    self.swipe_had_glitch = true;
                     ev.outcome = format!("CONVERTED: instant forward (1/{})", required_ticks);
                     self.total_blocked += 1;
                     block = true;
@@ -418,6 +488,8 @@ impl ScrollFilter {
                 self.update_history_outcome(item.history_seq, "RELEASED: reversal after pause", false);
             }
             self.accept_direction(new_dir, new_at, count);
+            self.swipe_ticks = count;
+            self.swipe_had_glitch = false;
             self.clear_pending();
         } else {
             self.flush_pending_as_glitch(false);
@@ -432,7 +504,9 @@ impl ScrollFilter {
                     self.injections
                         .push_back(self.last_accepted_dir * item.delta.abs());
                     self.total_converted += 1;
+                    self.swipe_ticks += 1;
                 }
+                self.swipe_had_glitch = true;
                 let text = if confirmed_by_return {
                     "CONVERTED: confirmed bounce"
                 } else {
@@ -554,8 +628,48 @@ mod tests {
         let mut f = ScrollFilter::new(false, 1200, true);
         seed_confident_swipe(&mut f, -120, 100);
         assert!(f.process_wheel(120, 1350));
-        f.resolve_expired(1450);
+        f.resolve_expired(1480);
         assert_eq!(f.drain_injections(), vec![120]);
+    }
+
+    #[test]
+    fn post_pause_96ms_glitch_is_caught_by_125ms_guard() {
+        let mut f = ScrollFilter::new(false, 1200, true);
+        seed_confident_swipe(&mut f, -120, 100);
+        assert!(f.process_wheel(120, 1600));
+        assert!(!f.process_wheel(-120, 1696));
+        assert_eq!(f.drain_injections(), vec![-120]);
+    }
+
+    #[test]
+    fn swipe_fill_tops_up_short_glitched_swipe_to_target_6() {
+        let mut f = ScrollFilter::new(false, 1200, true);
+        f.swipe_fill_mode = true;
+        seed_confident_swipe(&mut f, -120, 100);
+        // Reproduces real Swipe 2: DN(0ms), UP(64ms), UP(96ms) after 800ms pause
+        assert!(!f.process_wheel(-120, 900));
+        assert!(f.process_wheel(120, 964));
+        assert_eq!(f.drain_injections(), vec![-120]);
+        assert!(f.process_wheel(120, 996));
+        assert!(f.drain_injections().is_empty());
+        // 65ms later: 2nd UP expires and converts 1-for-1 (total 3 notches so far)
+        f.resolve_expired(1062);
+        assert_eq!(f.drain_injections(), vec![-120]);
+        // 110ms after last tick: swipe finished short (3 < 6) -> top up +3 notches
+        f.resolve_expired(1110);
+        assert_eq!(f.drain_injections(), vec![-120, -120, -120]);
+    }
+
+    #[test]
+    fn swipe_fill_never_touches_clean_short_swipe() {
+        let mut f = ScrollFilter::new(false, 1200, true);
+        f.swipe_fill_mode = true;
+        seed_confident_swipe(&mut f, -120, 100);
+        assert!(!f.process_wheel(-120, 900));
+        assert!(!f.process_wheel(-120, 920));
+        assert!(!f.process_wheel(-120, 940));
+        f.resolve_expired(1200);
+        assert!(f.drain_injections().is_empty());
     }
 
     #[test]
@@ -619,7 +733,7 @@ mod tests {
         f.resolve_expired(1000);
         let _ = f.drain_injections();
         assert!(f.process_wheel(-120, 1310));
-        f.resolve_expired(1410);
+        f.resolve_expired(1440);
         assert_eq!(f.drain_injections(), vec![-120]);
     }
 

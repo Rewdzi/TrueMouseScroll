@@ -70,6 +70,7 @@ const CF_UNICODETEXT: u32 = 13;
 const CMD_ENABLED: u32 = 1001;
 const CMD_AUTOFIX: u32 = 1002;
 const CMD_ADAPTIVE: u32 = 1003;
+const CMD_SWIPE_FILL: u32 = 1004;
 const CMD_LOCK_500: u32 = 1010;
 const CMD_LOCK_800: u32 = 1011;
 const CMD_LOCK_1000: u32 = 1012;
@@ -148,6 +149,12 @@ fn read_forward_convert() -> bool {
         .unwrap_or(true)
 }
 
+fn read_swipe_fill() -> bool {
+    fs::read_to_string(settings_path("fill-short.txt"))
+        .map(|s| s.trim().eq_ignore_ascii_case("on"))
+        .unwrap_or(false)
+}
+
 fn write_setting(name: &str, value: &str) {
     let _ = fs::write(settings_path(name), value);
 }
@@ -173,9 +180,13 @@ fn main() {
     let manual_lock = read_manual_lock_ms();
     let adaptive = read_adaptive_mode();
     let forward_convert = read_forward_convert();
+    let swipe_fill = read_swipe_fill();
+
+    let mut filter = ScrollFilter::new(adaptive, manual_lock, forward_convert);
+    filter.swipe_fill_mode = swipe_fill;
 
     let _ = STATE.set(SharedState {
-        filter: Mutex::new(ScrollFilter::new(adaptive, manual_lock, forward_convert)),
+        filter: Mutex::new(filter),
         wake: Condvar::new(),
         start: Instant::now(),
     });
@@ -444,9 +455,9 @@ fn remove_tray(hwnd: HWND) {
 
 fn show_tray_menu(hwnd: HWND) {
     let state = STATE.get().unwrap();
-    let (adaptive, forward_convert, manual_lock) = {
+    let (adaptive, forward_convert, swipe_fill, manual_lock) = {
         let f = state.filter.lock().unwrap();
-        (f.adaptive_mode, f.forward_convert_mode, f.manual_lock_ms)
+        (f.adaptive_mode, f.forward_convert_mode, f.swipe_fill_mode, f.manual_lock_ms)
     };
     let is_enabled = ENABLED.load(Ordering::Relaxed);
 
@@ -462,6 +473,7 @@ fn show_tray_menu(hwnd: HWND) {
 
         add_item(menu, CMD_ENABLED, "Enabled (uncheck for games)", is_enabled);
         add_item(menu, CMD_AUTOFIX, "Auto-fix wrong ticks (keep scrolling)", forward_convert);
+        add_item(menu, CMD_SWIPE_FILL, "Fill skipped notches on glitched swipes", swipe_fill);
         add_item(menu, CMD_ADAPTIVE, "Auto-adjust wait time", adaptive);
 
         let presets = [
@@ -519,6 +531,15 @@ fn handle_menu_command(hwnd: HWND, cmd: u32) {
             f.reset_direction_state();
             drop(f);
             write_setting("smooth.txt", if on { "on" } else { "off" });
+            add_or_update_tray(hwnd, false);
+        }
+        CMD_SWIPE_FILL => {
+            let mut f = state.filter.lock().unwrap();
+            f.swipe_fill_mode = !f.swipe_fill_mode;
+            let on = f.swipe_fill_mode;
+            f.reset_direction_state();
+            drop(f);
+            write_setting("fill-short.txt", if on { "on" } else { "off" });
             add_or_update_tray(hwnd, false);
         }
         CMD_ADAPTIVE => {

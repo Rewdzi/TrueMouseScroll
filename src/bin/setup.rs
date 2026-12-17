@@ -47,7 +47,7 @@ const PAYLOAD_LICENSE: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR")
 
 const PRODUCT_NAME: &str = "True Mouse Scroll";
 const FOLDER_NAME: &str = "TrueMouseScroll";
-const PRODUCT_VERSION: &str = "2.0.1";
+const PRODUCT_VERSION: &str = "2.0.2";
 const RUN_KEY_PATH: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const UNINSTALL_KEY_PATH: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\TrueMouseScroll";
 
@@ -352,7 +352,7 @@ fn run_setup_ui() {
         let title_lbl = CreateWindowExW(0, static_cls.as_ptr(), title_txt.as_ptr(), WS_CHILD | WS_VISIBLE, 24, 18, 430, 34, hwnd, null_mut(), hinst, null());
         SendMessageW(title_lbl, WM_SETFONT, title_font as WPARAM, 1);
 
-        let desc_txt = wide("Stops a worn Windows mouse wheel from randomly scrolling the wrong way.\r\n\r\nInstalls only for your Windows account. No administrator rights required.");
+        let desc_txt = wide("Stops a worn mouse wheel from randomly scrolling the wrong way.\r\n\r\nInstalls only for your Windows account. No administrator rights required.");
         let desc_lbl = CreateWindowExW(0, static_cls.as_ptr(), desc_txt.as_ptr(), WS_CHILD | WS_VISIBLE, 26, 60, 435, 68, hwnd, null_mut(), hinst, null());
         SendMessageW(desc_lbl, WM_SETFONT, body_font as WPARAM, 1);
 

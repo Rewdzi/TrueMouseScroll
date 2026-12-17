@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.2 - 2026-12-18
+
+- Increased the post-pause guard window from 95 ms to 125 ms to catch slower swipe-start glitches after a pause.
+- Added an optional taskbar toggle (`Fill skipped notches on glitched swipes`, off by default) that tops up short glitched swipes toward 6 notches once a swipe ends.
+- Removed unused asset files and generator scripts from the repository.
+
 ## 2.0.1 - 2026-12-18
 
 - Fixed a wrong-direction lock bug where a short glitch burst after a pause or consecutive short swipes in the opposite direction could keep getting flipped backwards.
