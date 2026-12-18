@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.4 - 2026-12-18
+
+- Catch 2-tick post-pause glitch bursts and 3-tick mid-scroll glitch bursts by raising fast-reversal confirmation to 4 ticks (3 ticks after a pause, 6 cumulative across swipes).
+
 ## 2.0.3 - 2026-12-18
 
 - Set executable `FileDescription` to `True Mouse Scroll` so Windows Task Manager displays the app name instead of the tagline.

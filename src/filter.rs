@@ -6,8 +6,9 @@ pub const DEFAULT_LOCK_MS: i32 = 1200;
 pub const MIN_ADAPTIVE_MS: i32 = 60;
 pub const MAX_ADAPTIVE_MS: i32 = 300;
 pub const SUSTAINED_REVERSAL_GAP_MS: i64 = 180;
-pub const SUSTAINED_REVERSAL_TICKS: usize = 3;
-pub const CUMULATIVE_REVERSAL_TICKS: usize = 5;
+pub const SUSTAINED_REVERSAL_TICKS: usize = 4;
+pub const POST_PAUSE_REVERSAL_TICKS: usize = 3;
+pub const CUMULATIVE_REVERSAL_TICKS: usize = 6;
 pub const CONFIDENCE_TICKS: usize = 3;
 pub const HOLD_CONFIRM_MS: i64 = 65;
 pub const POST_PAUSE_GUARD_MS: i64 = 125;
@@ -294,7 +295,7 @@ impl ScrollFilter {
 
                 self.cumulative_opposite_ticks += 1;
                 let required_ticks = if self.pending_after_pause {
-                    2
+                    POST_PAUSE_REVERSAL_TICKS
                 } else {
                     SUSTAINED_REVERSAL_TICKS
                 };
@@ -612,15 +613,32 @@ mod tests {
     }
 
     #[test]
-    fn sustained_3_tick_reversal_replays_lead_in() {
+    fn sustained_4_tick_reversal_replays_lead_in() {
         let mut f = ScrollFilter::new(false, 1200, true);
         seed_confident_swipe(&mut f, -120, 100);
         assert!(f.process_wheel(120, 140));
         let _ = f.drain_injections();
         assert!(f.process_wheel(120, 170));
-        assert!(!f.process_wheel(120, 200));
+        assert!(f.process_wheel(120, 195));
+        assert!(!f.process_wheel(120, 220));
         assert_eq!(f.total_sustained_reversals, 1);
+        assert_eq!(f.drain_injections(), vec![120, 120, 120]);
+    }
+
+    #[test]
+    fn triple_tick_glitch_burst_is_caught_and_flipped() {
+        let mut f = ScrollFilter::new(false, 1200, true);
+        seed_confident_swipe(&mut f, 120, 100);
+        // Reproduces real 3-tick wrong-way burst at t=16986..17013ms
+        assert!(f.process_wheel(-120, 350));
+        assert_eq!(f.drain_injections(), vec![120]);
+        assert!(f.process_wheel(-120, 363));
+        assert!(f.process_wheel(-120, 377));
+        assert!(f.drain_injections().is_empty());
+        f.resolve_expired(450);
         assert_eq!(f.drain_injections(), vec![120, 120]);
+        // Still locked UP — next UP tick passes cleanly without flipping
+        assert!(!f.process_wheel(120, 600));
     }
 
     #[test]
@@ -676,50 +694,55 @@ mod tests {
     fn unconfirmed_post_pause_glitch_never_traps_next_swipe() {
         let mut f = ScrollFilter::new(false, 1200, true);
         seed_confident_swipe(&mut f, 120, 100);
-        // Pause > 1.2s, broken encoder sends 2 wrong DOWN ticks
+        // Pause > 1.2s, broken encoder sends 2 wrong DOWN ticks that expire after 125ms
         assert!(f.process_wheel(-120, 3000));
-        assert!(!f.process_wheel(-120, 3025));
+        assert!(f.process_wheel(-120, 3025));
+        f.resolve_expired(3160);
         let _ = f.drain_injections();
         // Next swipe UP must immediately override the unconfirmed DOWN direction (zero trap!)
-        assert!(!f.process_wheel(120, 3250));
+        assert!(!f.process_wheel(120, 3300));
         assert!(f.drain_injections().is_empty());
     }
 
     #[test]
-    fn multi_swipe_opposite_ticks_break_lock_by_5th_tick() {
+    fn multi_swipe_opposite_ticks_break_lock_by_6th_tick() {
         let mut f = ScrollFilter::new(false, 1200, true);
         seed_confident_swipe(&mut f, -120, 100);
-        // Swipe 1 UP (only 2 ticks registered by worn wheel)
+        // Swipe 1 UP (2 ticks)
         assert!(f.process_wheel(120, 300));
         assert!(f.process_wheel(120, 320));
         f.resolve_expired(400);
         let _ = f.drain_injections();
-        // Swipe 2 UP (only 2 ticks registered)
+        // Swipe 2 UP (3 ticks)
         assert!(f.process_wheel(120, 550));
         assert!(f.process_wheel(120, 570));
-        f.resolve_expired(650);
+        assert!(f.process_wheel(120, 590));
+        f.resolve_expired(680);
         let _ = f.drain_injections();
-        // Swipe 3 UP: 5th cumulative opposite tick MUST break the DOWN lock immediately!
-        assert!(!f.process_wheel(120, 800));
+        // Swipe 3 UP: 6th cumulative opposite tick MUST break the DOWN lock immediately!
         assert!(!f.process_wheel(120, 820));
+        assert!(!f.process_wheel(120, 840));
     }
 
     #[test]
-    fn post_pause_swipe_start_glitch_is_caught_and_converted() {
+    fn post_pause_double_tick_glitch_is_caught_before_real_tick() {
         let mut f = ScrollFilter::new(false, 1200, true);
         seed_confident_swipe(&mut f, 120, 100);
+        // Reproduces real 2-tick post-pause glitch at t=15288ms followed 72ms later by real UP tick
         assert!(f.process_wheel(-120, 3000));
-        assert!(!f.process_wheel(120, 3070));
-        assert_eq!(f.drain_injections(), vec![120]);
+        assert!(f.process_wheel(-120, 3018));
+        assert!(!f.process_wheel(120, 3090));
+        assert_eq!(f.drain_injections(), vec![120, 120]);
     }
 
     #[test]
-    fn post_pause_double_tick_reverses_immediately() {
+    fn post_pause_triple_tick_reverses_immediately() {
         let mut f = ScrollFilter::new(false, 1200, true);
         seed_confident_swipe(&mut f, 120, 100);
         assert!(f.process_wheel(-120, 3000));
-        assert!(!f.process_wheel(-120, 3025));
-        assert_eq!(f.drain_injections(), vec![-120]);
+        assert!(f.process_wheel(-120, 3020));
+        assert!(!f.process_wheel(-120, 3040));
+        assert_eq!(f.drain_injections(), vec![-120, -120]);
     }
 
     #[test]
