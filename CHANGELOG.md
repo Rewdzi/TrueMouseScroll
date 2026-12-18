@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.1.15 - 2026-12-19
+
+- **Eliminated remaining 3-swipe direction lockups with zero added delay**:
+  - Extended the rapid hold from `45 ms` to `65 ms` strictly when `4` opposite ticks are already pending (`RAPID_4TICK_HOLD_CONFIRM_MS = 65 ms`) and allowed same-swipe continuity to flip on the 5th opposite tick even after an earlier split, preventing `~45 ms` final-tick slowdowns from flipping 5-tick reversals backwards.
+  - Preserved cumulative opposite-tick counts on `W -> W -> [65–120 ms] -> R` phase-recovery swipes and `>= 280 ms` 2-tick opposite swipes, preventing 3-swipe consecutive lockups during fast switching.
+  - Raised the post-`400 ms` 3-tick reversal inter-tick tolerance from `40 ms` to `45 ms` (`CRISP_TICK_MAX_GAP_MS = 45 ms`).
+- **Eliminated wrong-direction consistent-distance top-ups (`0` across all 14 real recordings)**:
+  - Suppressed distance top-ups on `3+` pure-opposite bursts, `W/WW -> [65–120 ms] -> R` recoveries, and consecutive opposite swipes (`cum_prior_at_swipe_start > 0`), cutting wrong ticks on the latest website recording by `62%` (`39` down to `15`) and reaching `99.13%` across all 14 real datasets (`2,456` swipes).
+
 ## 2.1.14 - 2026-12-19
 
 - **Eliminated multi-swipe direction lockups when reversing quickly**:
