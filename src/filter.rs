@@ -6,18 +6,24 @@ pub const DEFAULT_LOCK_MS: i32 = 1200;
 pub const MIN_ADAPTIVE_MS: i32 = 60;
 pub const MAX_ADAPTIVE_MS: i32 = 300;
 pub const SUSTAINED_REVERSAL_GAP_MS: i64 = 180;
-pub const SUSTAINED_REVERSAL_TICKS: usize = 4;
+pub const SUSTAINED_REVERSAL_TICKS: usize = 5;
+pub const CRISP_4_REVERSAL_MIN_GAP_MS: i64 = 350;
+pub const CRISP_3_EXPIRY_MIN_GAP_MS: i64 = 400;
+pub const CRISP_TICK_MAX_GAP_MS: i64 = 40;
 pub const SWITCH_REVERSAL_TICKS: usize = 3;
 pub const POST_PAUSE_REVERSAL_TICKS: usize = 3;
 pub const CUMULATIVE_REVERSAL_TICKS: usize = 6;
+pub const CUMULATIVE_CRISP_EXPIRY_TICKS: usize = 5;
+pub const CUMULATIVE_CRISP_MAX_GAP_MS: i64 = 45;
+pub const CUMULATIVE_INLINE_MIN_TICKS: usize = 3;
 pub const CONFIDENCE_TICKS: usize = 3;
 pub const HOLD_CONFIRM_MS: i64 = 115;
 pub const POST_PAUSE_GUARD_MS: i64 = 125;
-pub const PROBE_GUARD_MS: i64 = 105;
+pub const PROBE_GUARD_MS: i64 = 115;
 pub const PROBE_TRIGGER_GAP_MS: i64 = 420;
 pub const RWW_SWITCH_MIN_GAP_MS: i64 = 350;
 pub const SWIPE_GAP_MS: i64 = 150;
-pub const RESET_ZONE_MS: i64 = 500;
+pub const RESET_ZONE_MS: i64 = 600;
 pub const SWITCH_ZONE_MS: i64 = 600;
 pub const RECOVERY_AFTER_PAUSE_MS: i64 = 1000;
 pub const RECOVERY_MIN_GAP_MS: i64 = 65;
@@ -38,6 +44,13 @@ pub struct WheelEvent {
     pub outcome: String,
     pub confirmed_bounce: bool,
     pub instant_converted: bool,
+}
+
+#[derive(Clone, Debug)]
+struct ProbeItem {
+    history_seq: u64,
+    delta: i32,
+    time_ms: i64,
 }
 
 #[derive(Clone, Debug)]
@@ -62,15 +75,15 @@ pub struct ScrollFilter {
     swipe_last_at: i64,
     swipe_start_gap_ms: i64,
     last_raw_at: i64,
-    probe_delta: i32,
-    probe_at: i64,
-    probe_seq: u64,
+    probe_items: Vec<ProbeItem>,
+    probe_is_long_pause: bool,
     probe_recovery_gap_ms: i64,
     pending: Vec<PendingItem>,
     pending_dir: i32,
     pending_at: i64,
     pending_after_pause: bool,
     pending_first_gap_ms: i64,
+    pending_max_gap_ms: i64,
     injections: VecDeque<i32>,
     history: VecDeque<WheelEvent>,
     bounce_samples: VecDeque<i32>,
@@ -98,15 +111,15 @@ impl ScrollFilter {
             swipe_last_at: 0,
             swipe_start_gap_ms: 0,
             last_raw_at: 0,
-            probe_delta: 0,
-            probe_at: 0,
-            probe_seq: 0,
+            probe_items: Vec::with_capacity(2),
+            probe_is_long_pause: false,
             probe_recovery_gap_ms: 0,
-            pending: Vec::with_capacity(4),
+            pending: Vec::with_capacity(5),
             pending_dir: 0,
             pending_at: 0,
             pending_after_pause: false,
             pending_first_gap_ms: 0,
+            pending_max_gap_ms: 0,
             injections: VecDeque::with_capacity(16),
             history: VecDeque::with_capacity(HISTORY_CAPACITY),
             bounce_samples: VecDeque::with_capacity(BOUNCE_SAMPLE_CAPACITY),
@@ -157,13 +170,17 @@ impl ScrollFilter {
     }
 
     pub fn has_pending_work(&self) -> bool {
-        self.probe_delta != 0 || !self.pending.is_empty() || !self.injections.is_empty()
+        !self.probe_items.is_empty() || !self.pending.is_empty() || !self.injections.is_empty()
     }
 
     pub fn next_hold_wait_ms(&self, now: i64) -> Option<u32> {
-        let probe_wait = if self.probe_delta != 0 && self.pending.is_empty() {
-            let rem = PROBE_GUARD_MS - (now - self.probe_at);
-            Some(if rem <= 0 { 0 } else { rem as u32 })
+        let probe_wait = if let Some(last) = self.probe_items.last() {
+            if self.pending.is_empty() {
+                let rem = PROBE_GUARD_MS - (now - last.time_ms);
+                Some(if rem <= 0 { 0 } else { rem as u32 })
+            } else {
+                None
+            }
         } else {
             None
         };
@@ -191,9 +208,10 @@ impl ScrollFilter {
     }
 
     pub fn resolve_expired(&mut self, now: i64) {
-        if self.probe_delta != 0 && self.pending.is_empty() && now - self.probe_at >= PROBE_GUARD_MS
-        {
-            self.release_probe();
+        if let Some(last) = self.probe_items.last() {
+            if self.pending.is_empty() && now - last.time_ms >= PROBE_GUARD_MS {
+                self.release_probe();
+            }
         }
         let limit = if self.pending_after_pause {
             POST_PAUSE_GUARD_MS
@@ -245,32 +263,53 @@ impl ScrollFilter {
 
         let mut block = false;
 
-        // Handle an active swipe-start probe (1st tick held after >= 500 ms pause or at startup)
-        if self.probe_delta != 0 {
-            let probe_dir = self.probe_delta.signum();
+        // Handle an active swipe-start probe (1st tick after >= 420 ms, or up to 2 ticks at startup / after >= 1000 ms)
+        if !self.probe_items.is_empty() {
+            let probe_dir = self.probe_items[0].delta.signum();
+            let last_probe_at = self.probe_items.last().unwrap().time_ms;
             if direction == probe_dir {
-                self.release_probe();
-                if !self.pending.is_empty() {
-                    self.flush_pending_as_glitch(true);
+                if self.pending.is_empty()
+                    && self.probe_items.len() == 1
+                    && self.probe_is_long_pause
+                    && now - last_probe_at < RECOVERY_MIN_GAP_MS
+                {
+                    self.probe_items.push(ProbeItem {
+                        history_seq: seq,
+                        delta,
+                        time_ms: now,
+                    });
+                    ev.outcome = "HELD: swipe-start probe (2/2)".to_string();
+                    block = true;
+                } else {
+                    self.release_probe();
+                    if !self.pending.is_empty() {
+                        self.flush_pending_as_glitch(true);
+                    }
+                    ev.outcome = "accepted: swipe start confirmed".to_string();
+                    self.accept_direction(direction, now, 1, false);
+                    self.swipe_real_ticks += 1;
                 }
-                ev.outcome = "accepted: swipe start confirmed".to_string();
-                self.accept_direction(direction, now, 1, false);
-                self.swipe_real_ticks += 1;
             } else if self.last_accepted_dir == 0 {
-                // First swipe since startup: distinguish 65-120 ms encoder phase recovery from fast mid-swipe bounce
-                let gap = now - self.probe_at;
+                // First swipe since startup: distinguish 65-120 ms encoder phase recovery (WR or WWR) from fast mid-swipe bounce
+                let gap = now - last_probe_at;
                 if self.forward_convert_mode
                     && (RECOVERY_MIN_GAP_MS..=RECOVERY_MAX_GAP_MS).contains(&gap)
                 {
-                    let p_abs = self.probe_delta.abs();
-                    let p_seq = self.probe_seq;
+                    let p_items: Vec<ProbeItem> = self.probe_items.drain(..).collect();
+                    let p_len = p_items.len();
                     self.clear_probe();
-                    self.injections.push_back(direction * p_abs);
-                    self.total_converted += 1;
-                    self.update_history_outcome(p_seq, "CONVERTED: startup phase recovery", true);
+                    for item in p_items {
+                        self.injections.push_back(direction * item.delta.abs());
+                        self.total_converted += 1;
+                        self.update_history_outcome(
+                            item.history_seq,
+                            "CONVERTED: startup phase recovery",
+                            true,
+                        );
+                    }
                     ev.outcome = "accepted: startup recovery".to_string();
-                    self.accept_direction(direction, now, 2, true);
-                    self.swipe_real_ticks = 2;
+                    self.accept_direction(direction, now, p_len + 1, true);
+                    self.swipe_real_ticks = p_len + 1;
                 } else {
                     self.release_probe();
                     self.same_dir_streak = 0;
@@ -284,64 +323,117 @@ impl ScrollFilter {
                     self.pending_dir = direction;
                     self.pending_at = now;
                     self.pending_first_gap_ms = gap;
+                    self.pending_max_gap_ms = 0;
                     self.cumulative_opposite_ticks += 1;
                     ev.outcome = format!("HELD: pending (1/{})", SUSTAINED_REVERSAL_TICKS);
                     self.total_blocked += 1;
                     block = true;
                 }
             } else {
-                // Opposite tick arrived right after a post-pause same-dir probe.
-                // Hold until either 3 ticks or the W -> [65..120ms] -> R -> [<=25ms] -> R recovery signature fires.
-                if self.pending.is_empty() {
-                    self.probe_recovery_gap_ms = now - self.probe_at;
-                }
-                let tick_gap = if self.pending.is_empty() {
-                    0
-                } else {
-                    now - self.pending_at
-                };
-                self.pending.push(PendingItem {
-                    history_seq: seq,
-                    delta,
-                    opposition_gap_ms: (now - self.probe_at).clamp(0, i32::MAX as i64) as i32,
-                    instant_converted: false,
-                });
-                self.pending_dir = direction;
-                self.pending_at = now;
-                self.pending_first_gap_ms = PROBE_TRIGGER_GAP_MS;
-                self.cumulative_opposite_ticks += 1;
-
-                let fast_recovery = self.pending.len() == 2
-                    && (RECOVERY_MIN_GAP_MS..=RECOVERY_MAX_GAP_MS)
-                        .contains(&self.probe_recovery_gap_ms)
-                    && tick_gap <= TIGHT_SECOND_TICK_MS;
-
-                if self.pending.len() >= SWITCH_REVERSAL_TICKS || fast_recovery {
-                    let p_abs = self.probe_delta.abs();
-                    let p_seq = self.probe_seq;
+                let gap_from_probe = now - last_probe_at;
+                if self.forward_convert_mode
+                    && self.probe_items.len() == 2
+                    && self.pending.is_empty()
+                    && self.probe_is_long_pause
+                    && (RECOVERY_MIN_GAP_MS..=RECOVERY_MAX_GAP_MS).contains(&gap_from_probe)
+                {
+                    // Post-pause W -> W -> [65..120ms] -> R recovery: convert both held leading glitches cleanly
+                    let p_items: Vec<ProbeItem> = self.probe_items.drain(..).collect();
+                    let p_len = p_items.len();
                     self.clear_probe();
-                    let held: Vec<PendingItem> = self.pending.drain(..).collect();
-                    let held_len = held.len();
-                    if self.forward_convert_mode {
-                        self.injections.push_back(direction * p_abs);
+                    for item in p_items {
+                        self.injections.push_back(direction * item.delta.abs());
                         self.total_converted += 1;
-                        self.update_history_outcome(p_seq, "CONVERTED: switch-start glitch", true);
-                    } else {
-                        self.update_history_outcome(p_seq, "BLOCKED: switch-start glitch", true);
+                        self.update_history_outcome(
+                            item.history_seq,
+                            "CONVERTED: post-pause WWR recovery",
+                            true,
+                        );
                     }
-                    for item in held.iter().take(held_len.saturating_sub(1)) {
-                        self.update_history_outcome(item.history_seq, "REPLAYED: reversal lead-in", false);
-                        self.injections.push_back(item.delta);
-                    }
-                    self.clear_pending();
-                    ev.outcome = "accepted: phase-recovery reversal".to_string();
+                    ev.outcome = "accepted: post-pause WWR recovery".to_string();
                     self.total_sustained_reversals += 1;
-                    self.accept_direction(direction, now, (held_len + 1).max(CONFIDENCE_TICKS), true);
-                    self.swipe_real_ticks = held_len + 1;
+                    self.accept_direction(direction, now, (p_len + 1).max(CONFIDENCE_TICKS), true);
+                    self.swipe_real_ticks = p_len + 1;
                 } else {
-                    ev.outcome = format!("HELD: switch probe ({}/{})", self.pending.len(), SWITCH_REVERSAL_TICKS);
-                    self.total_blocked += 1;
-                    block = true;
+                    // Opposite tick arrived right after a post-pause same-dir probe.
+                    // Hold until either 3 ticks or the W -> [65..120ms] -> R -> [<=35ms] -> R recovery signature fires.
+                    if self.pending.is_empty() {
+                        self.probe_recovery_gap_ms = gap_from_probe;
+                    }
+                    let tick_gap = if self.pending.is_empty() {
+                        0
+                    } else {
+                        now - self.pending_at
+                    };
+                    self.pending.push(PendingItem {
+                        history_seq: seq,
+                        delta,
+                        opposition_gap_ms: gap_from_probe.clamp(0, i32::MAX as i64) as i32,
+                        instant_converted: false,
+                    });
+                    self.pending_dir = direction;
+                    self.pending_at = now;
+                    self.pending_first_gap_ms = PROBE_TRIGGER_GAP_MS;
+                    if tick_gap > self.pending_max_gap_ms {
+                        self.pending_max_gap_ms = tick_gap;
+                    }
+                    self.cumulative_opposite_ticks += 1;
+
+                    let fast_recovery = self.pending.len() == 2
+                        && (RECOVERY_MIN_GAP_MS..=RECOVERY_MAX_GAP_MS)
+                            .contains(&self.probe_recovery_gap_ms)
+                        && tick_gap <= TIGHT_SECOND_TICK_MS;
+
+                    if self.pending.len() >= SWITCH_REVERSAL_TICKS || fast_recovery {
+                        let p_items: Vec<ProbeItem> = self.probe_items.drain(..).collect();
+                        let p_len = p_items.len();
+                        self.clear_probe();
+                        let held: Vec<PendingItem> = self.pending.drain(..).collect();
+                        let held_len = held.len();
+                        for item in p_items {
+                            if self.forward_convert_mode {
+                                self.injections.push_back(direction * item.delta.abs());
+                                self.total_converted += 1;
+                                self.update_history_outcome(
+                                    item.history_seq,
+                                    "CONVERTED: switch-start glitch",
+                                    true,
+                                );
+                            } else {
+                                self.update_history_outcome(
+                                    item.history_seq,
+                                    "BLOCKED: switch-start glitch",
+                                    true,
+                                );
+                            }
+                        }
+                        for item in held.iter().take(held_len.saturating_sub(1)) {
+                            self.update_history_outcome(
+                                item.history_seq,
+                                "REPLAYED: reversal lead-in",
+                                false,
+                            );
+                            self.injections.push_back(item.delta);
+                        }
+                        self.clear_pending();
+                        ev.outcome = "accepted: phase-recovery reversal".to_string();
+                        self.total_sustained_reversals += 1;
+                        self.accept_direction(
+                            direction,
+                            now,
+                            (held_len + p_len).max(CONFIDENCE_TICKS),
+                            true,
+                        );
+                        self.swipe_real_ticks = held_len + p_len;
+                    } else {
+                        ev.outcome = format!(
+                            "HELD: switch probe ({}/{})",
+                            self.pending.len(),
+                            SWITCH_REVERSAL_TICKS
+                        );
+                        self.total_blocked += 1;
+                        block = true;
+                    }
                 }
             }
         } else if (self.last_accepted_dir == 0
@@ -349,10 +441,14 @@ impl ScrollFilter {
             && self.pending.is_empty()
             && self.forward_convert_mode
         {
-            // Hold 1st tick after >= 500 ms pause (or startup) for ~17 ms until 2nd tick confirms direction
-            self.probe_delta = delta;
-            self.probe_at = now;
-            self.probe_seq = seq;
+            // Hold 1st tick after >= 420 ms pause (or up to 2 ticks at startup / after >= 1000 ms)
+            self.probe_items.push(ProbeItem {
+                history_seq: seq,
+                delta,
+                time_ms: now,
+            });
+            self.probe_is_long_pause =
+                self.last_accepted_dir == 0 || since_prev_raw >= RECOVERY_AFTER_PAUSE_MS;
             self.probe_recovery_gap_ms = 0;
             ev.outcome = "HELD: swipe-start probe".to_string();
             block = true;
@@ -400,6 +496,7 @@ impl ScrollFilter {
                 self.pending_at = now;
                 self.pending_after_pause = true;
                 self.pending_first_gap_ms = since_prev_raw;
+                self.pending_max_gap_ms = 0;
                 ev.outcome = "HELD: post-pause guard".to_string();
                 self.total_blocked += 1;
                 block = true;
@@ -412,6 +509,12 @@ impl ScrollFilter {
                 }
                 if self.pending.is_empty() {
                     self.pending_first_gap_ms = since_prev_raw;
+                    self.pending_max_gap_ms = 0;
+                } else {
+                    let tick_gap = now - self.pending_at;
+                    if tick_gap > self.pending_max_gap_ms {
+                        self.pending_max_gap_ms = tick_gap;
+                    }
                 }
 
                 self.cumulative_opposite_ticks += 1;
@@ -423,10 +526,15 @@ impl ScrollFilter {
                     SUSTAINED_REVERSAL_TICKS
                 };
                 let new_count = self.pending.len() + 1;
+                let crisp_4_reversal = !self.pending_after_pause
+                    && new_count >= 4
+                    && self.pending_first_gap_ms >= CRISP_4_REVERSAL_MIN_GAP_MS
+                    && self.pending_max_gap_ms <= CRISP_TICK_MAX_GAP_MS;
                 let break_by_cumulative = !self.pending_after_pause
+                    && new_count >= CUMULATIVE_INLINE_MIN_TICKS
                     && self.cumulative_opposite_ticks >= CUMULATIVE_REVERSAL_TICKS;
 
-                if new_count >= required_ticks || break_by_cumulative {
+                if new_count >= required_ticks || crisp_4_reversal || break_by_cumulative {
                     self.injections.clear();
                     let held_items: Vec<PendingItem> = self.pending.drain(..).collect();
                     let held_len = held_items.len();
@@ -438,6 +546,8 @@ impl ScrollFilter {
                     self.clear_pending();
                     ev.outcome = if was_after_pause {
                         "accepted: reversal after pause".to_string()
+                    } else if crisp_4_reversal && new_count < required_ticks {
+                        "accepted: crisp 4-tick reversal".to_string()
                     } else if break_by_cumulative && new_count < required_ticks {
                         "accepted: multi-swipe reversal".to_string()
                     } else {
@@ -586,26 +696,25 @@ impl ScrollFilter {
     }
 
     fn clear_probe(&mut self) {
-        self.probe_delta = 0;
-        self.probe_at = 0;
-        self.probe_seq = 0;
+        self.probe_items.clear();
+        self.probe_is_long_pause = false;
         self.probe_recovery_gap_ms = 0;
     }
 
     fn release_probe(&mut self) {
-        if self.probe_delta == 0 {
+        if self.probe_items.is_empty() {
             return;
         }
-        let delta = self.probe_delta;
-        let dir = delta.signum();
-        let pat = self.probe_at;
-        let pseq = self.probe_seq;
+        let items: Vec<ProbeItem> = self.probe_items.drain(..).collect();
         self.clear_probe();
-        self.injections.push_back(delta);
-        self.update_history_outcome(pseq, "RELEASED: swipe start", false);
-        let is_initial = self.last_accepted_dir == 0;
-        self.accept_direction(dir, pat, 1, is_initial);
-        self.swipe_real_ticks += 1;
+        for item in items {
+            let dir = item.delta.signum();
+            self.injections.push_back(item.delta);
+            self.update_history_outcome(item.history_seq, "RELEASED: swipe start", false);
+            let is_initial = self.last_accepted_dir == 0;
+            self.accept_direction(dir, item.time_ms, 1, is_initial);
+            self.swipe_real_ticks += 1;
+        }
     }
 
     fn accept_direction(&mut self, direction: i32, now: i64, ticks: usize, reset_cumulative: bool) {
@@ -632,6 +741,7 @@ impl ScrollFilter {
         self.pending_at = 0;
         self.pending_after_pause = false;
         self.pending_first_gap_ms = 0;
+        self.pending_max_gap_ms = 0;
     }
 
     fn flush_pending_on_expiry(&mut self) {
@@ -653,33 +763,109 @@ impl ScrollFilter {
     }
 
     fn flush_pending_as_glitch(&mut self, confirmed_by_return: bool) {
-        if self.probe_delta != 0 {
-            self.release_probe();
-        }
         let items: Vec<PendingItem> = self.pending.drain(..).collect();
         let first_gap = self.pending_first_gap_ms;
+        let max_gap = self.pending_max_gap_ms;
         let item_count = items.len();
+        let had_probe_len = self.probe_items.len();
+        let probe_rec_gap = self.probe_recovery_gap_ms;
+
         if confirmed_by_return {
-            self.cumulative_opposite_ticks =
-                self.cumulative_opposite_ticks.saturating_sub(item_count);
-        } else if self.forward_convert_mode
-            && self.swipe_real_ticks == 1
-            && item_count >= 2
-            && (RECOVERY_MIN_GAP_MS..=RECOVERY_MAX_GAP_MS).contains(&first_gap)
-            && self.swipe_start_gap_ms >= RWW_SWITCH_MIN_GAP_MS
-        {
-            // Unconfirmed R -> [65..120ms] -> W -> W... (1 leading old-dir glitch + recovery gap + >=2 new-dir ticks)
-            let new_dir = self.pending_dir;
-            let new_at = self.pending_at;
-            for item in items {
-                self.injections.push_back(item.delta);
-                self.update_history_outcome(item.history_seq, "RELEASED: RWW switch recovery", false);
+            if !self.probe_items.is_empty() {
+                self.release_probe();
             }
-            self.total_sustained_reversals += 1;
-            self.accept_direction(new_dir, new_at, item_count, true);
-            self.swipe_real_ticks = item_count;
-            self.clear_pending();
-            return;
+            self.cumulative_opposite_ticks = 0;
+        } else {
+            // 1) Live-probe R -> [65..120ms] -> W -> W... expiry recovery (even if 2nd tick was > 35ms)
+            if self.forward_convert_mode
+                && had_probe_len == 1
+                && item_count >= 2
+                && (RECOVERY_MIN_GAP_MS..=RECOVERY_MAX_GAP_MS).contains(&probe_rec_gap)
+                && self.swipe_start_gap_ms >= RWW_SWITCH_MIN_GAP_MS
+            {
+                let new_dir = self.pending_dir;
+                let new_at = self.pending_at;
+                let p_items: Vec<ProbeItem> = self.probe_items.drain(..).collect();
+                let p_len = p_items.len();
+                self.clear_probe();
+                for p in p_items {
+                    self.injections.push_back(new_dir * p.delta.abs());
+                    self.total_converted += 1;
+                    self.update_history_outcome(p.history_seq, "CONVERTED: RWW switch recovery", true);
+                }
+                for item in items {
+                    self.injections.push_back(item.delta);
+                    self.update_history_outcome(item.history_seq, "RELEASED: RWW switch recovery", false);
+                }
+                self.total_sustained_reversals += 1;
+                self.accept_direction(new_dir, new_at, item_count + p_len, true);
+                self.swipe_real_ticks = item_count + p_len;
+                self.clear_pending();
+                return;
+            }
+
+            if !self.probe_items.is_empty() {
+                self.release_probe();
+            }
+
+            // 2) Already-released 1-tick R -> [65..120ms] -> W -> W... switch recovery
+            if self.forward_convert_mode
+                && self.swipe_real_ticks == 1
+                && item_count >= 2
+                && (RECOVERY_MIN_GAP_MS..=RECOVERY_MAX_GAP_MS).contains(&first_gap)
+                && self.swipe_start_gap_ms >= RWW_SWITCH_MIN_GAP_MS
+            {
+                let new_dir = self.pending_dir;
+                let new_at = self.pending_at;
+                for item in items {
+                    self.injections.push_back(item.delta);
+                    self.update_history_outcome(item.history_seq, "RELEASED: RWW switch recovery", false);
+                }
+                self.total_sustained_reversals += 1;
+                self.accept_direction(new_dir, new_at, item_count, true);
+                self.swipe_real_ticks = item_count;
+                self.clear_pending();
+                return;
+            }
+
+            // 3) Clean crisp 3-tick sudden reversal on expiry (stopped at 3 crisp ticks after >= 400 ms)
+            if item_count == 3
+                && self.swipe_real_ticks == 0
+                && first_gap >= CRISP_3_EXPIRY_MIN_GAP_MS
+                && max_gap <= CRISP_TICK_MAX_GAP_MS
+            {
+                let new_dir = self.pending_dir;
+                let new_at = self.pending_at;
+                for item in items {
+                    self.injections.push_back(item.delta);
+                    self.update_history_outcome(item.history_seq, "RELEASED: crisp 3-tick reversal", false);
+                }
+                self.total_sustained_reversals += 1;
+                self.accept_direction(new_dir, new_at, CONFIDENCE_TICKS, true);
+                self.swipe_real_ticks = item_count;
+                self.clear_pending();
+                return;
+            }
+
+            // 4) Multi-swipe cumulative reversal on expiry (no return tick within 115 ms)
+            if self.swipe_real_ticks == 0
+                && item_count >= 2
+                && (self.cumulative_opposite_ticks >= CUMULATIVE_REVERSAL_TICKS
+                    || (self.cumulative_opposite_ticks >= CUMULATIVE_CRISP_EXPIRY_TICKS
+                        && max_gap <= CUMULATIVE_CRISP_MAX_GAP_MS))
+            {
+                let new_dir = self.pending_dir;
+                let new_at = self.pending_at;
+                for item in items {
+                    self.injections.push_back(item.delta);
+                    self.update_history_outcome(item.history_seq, "RELEASED: multi-swipe reversal", false);
+                }
+                self.total_sustained_reversals += 1;
+                self.accept_direction(new_dir, new_at, CONFIDENCE_TICKS, true);
+                self.swipe_real_ticks = item_count;
+                self.clear_pending();
+                return;
+            }
         }
         for item in items {
             if self.forward_convert_mode && self.last_accepted_dir != 0 {
@@ -769,10 +955,11 @@ mod tests {
     #[test]
     fn same_direction_passes_immediately_after_probe_confirm() {
         let mut f = ScrollFilter::new(false, 250, true);
-        assert!(f.process_wheel(-120, 100)); // 1st tick held in startup probe
-        assert!(!f.process_wheel(-120, 117)); // 2nd tick confirms and releases probe immediately
-        assert_eq!(f.drain_injections(), vec![-120]);
-        assert!(!f.process_wheel(-120, 130));
+        assert!(f.process_wheel(-120, 100)); // 1st startup tick held in probe (1/2)
+        assert!(f.process_wheel(-120, 117)); // 2nd startup tick held in probe (2/2)
+        assert!(!f.process_wheel(-120, 130)); // 3rd tick releases both probe ticks immediately
+        assert_eq!(f.drain_injections(), vec![-120, -120]);
+        assert!(!f.process_wheel(-120, 145));
         assert!(f.drain_injections().is_empty());
     }
 
@@ -784,6 +971,17 @@ mod tests {
         assert!(!f.process_wheel(120, 165));
         assert_eq!(f.drain_injections(), vec![120]);
         assert!(!f.process_wheel(120, 195));
+    }
+
+    #[test]
+    fn startup_wwr_2tick_probe_flips_both_initial_glitches() {
+        let mut f = ScrollFilter::new(false, 1200, true);
+        // Reproduces S1 in v210_diag: DN -> 11ms -> DN -> 84ms -> UP -> 20ms -> UP
+        assert!(f.process_wheel(-120, 1000));
+        assert!(f.process_wheel(-120, 1011));
+        assert!(!f.process_wheel(120, 1095));
+        assert_eq!(f.drain_injections(), vec![120, 120]);
+        assert!(!f.process_wheel(120, 1115));
     }
 
     #[test]
@@ -810,17 +1008,70 @@ mod tests {
     }
 
     #[test]
-    fn sustained_4_tick_sudden_reversal_replays_lead_in() {
+    fn crisp_4_tick_sudden_reversal_replays_lead_in() {
         let mut f = ScrollFilter::new(false, 1200, true);
         seed_confident_swipe(&mut f, -120, 100);
-        // Sudden 4-notch opposite reversal after 250 ms flips immediately without pushing backwards
-        assert!(f.process_wheel(120, 350));
+        // Crisp 4-notch opposite reversal after >= 350 ms flips immediately without pushing backwards
+        assert!(f.process_wheel(120, 460));
         assert!(f.drain_injections().is_empty());
-        assert!(f.process_wheel(120, 365));
-        assert!(f.process_wheel(120, 380));
-        assert!(!f.process_wheel(120, 395));
+        assert!(f.process_wheel(120, 475));
+        assert!(f.process_wheel(120, 490));
+        assert!(!f.process_wheel(120, 505));
         assert_eq!(f.total_sustained_reversals, 1);
         assert_eq!(f.drain_injections(), vec![120, 120, 120]);
+    }
+
+    #[test]
+    fn crisp_3_tick_sudden_reversal_reverses_on_expiry() {
+        let mut f = ScrollFilter::new(false, 1200, true);
+        seed_confident_swipe(&mut f, -120, 100);
+        // Crisp 3-notch sudden reversal after >= 400 ms switches cleanly on expiry without pushing backwards
+        assert!(f.process_wheel(120, 520));
+        assert!(f.process_wheel(120, 535));
+        assert!(f.process_wheel(120, 550));
+        assert!(f.drain_injections().is_empty());
+        f.resolve_expired(670);
+        assert_eq!(f.drain_injections(), vec![120, 120, 120]);
+        assert!(!f.process_wheel(120, 800));
+    }
+
+    #[test]
+    fn stuttering_4_tick_glitch_at_595ms_converts_forward() {
+        let mut f = ScrollFilter::new(false, 1200, true);
+        seed_confident_swipe(&mut f, 120, 100);
+        // Reproduces S113 in master dataset: 595ms gap, 4 DN ticks with 57ms trailing stutter
+        assert!(f.process_wheel(-120, 695));
+        assert!(f.process_wheel(-120, 714));
+        assert!(f.process_wheel(-120, 737));
+        assert!(f.process_wheel(-120, 794));
+        f.resolve_expired(920);
+        assert_eq!(f.drain_injections(), vec![120, 120, 120, 120]);
+        assert!(!f.process_wheel(120, 1100));
+    }
+
+    #[test]
+    fn mid_scroll_4_tick_glitch_at_303ms_converts_forward() {
+        let mut f = ScrollFilter::new(false, 1200, true);
+        seed_confident_swipe(&mut f, 120, 100);
+        // Reproduces S150 in master dataset: 303ms gap, 4 fast DN glitches
+        assert!(f.process_wheel(-120, 403));
+        assert!(f.process_wheel(-120, 413));
+        assert!(f.process_wheel(-120, 436));
+        assert!(f.process_wheel(-120, 458));
+        f.resolve_expired(580);
+        assert_eq!(f.drain_injections(), vec![120, 120, 120, 120]);
+    }
+
+    #[test]
+    fn rapid_5_tick_reversal_switches_at_any_gap() {
+        let mut f = ScrollFilter::new(false, 1200, true);
+        seed_confident_swipe(&mut f, -120, 100);
+        assert!(f.process_wheel(120, 300));
+        assert!(f.process_wheel(120, 315));
+        assert!(f.process_wheel(120, 330));
+        assert!(f.process_wheel(120, 345));
+        assert!(!f.process_wheel(120, 360));
+        assert_eq!(f.drain_injections(), vec![120, 120, 120, 120]);
     }
 
     #[test]
@@ -851,20 +1102,33 @@ mod tests {
     }
 
     #[test]
-    fn post_pause_wwr_recovery_switches_direction() {
+    fn post_pause_wwr_recovery_flips_both_leading_glitches() {
         let mut f = ScrollFilter::new(false, 1200, true);
         seed_confident_swipe(&mut f, -120, 100);
-        // Reproduces Swipe 112: after 1369ms pause, DN -> 29ms -> DN -> 98ms -> UP
+        // Reproduces Swipe 112 in master & S92 in v210_diag: after 1369ms pause, DN -> 29ms -> DN -> 98ms -> UP
         assert!(f.process_wheel(-120, 1469));
-        assert!(!f.process_wheel(-120, 1498));
-        let _ = f.drain_injections();
+        assert!(f.process_wheel(-120, 1498));
         assert!(!f.process_wheel(120, 1596));
-        // Now locked UP — next 3 DN glitches inside 500ms reset zone convert to UP without reversing
+        assert_eq!(f.drain_injections(), vec![120, 120]);
+        // Now locked UP — next 3 DN glitches inside 400ms convert to UP without reversing
         assert!(f.process_wheel(-120, 1990));
         assert!(f.process_wheel(-120, 2010));
         assert!(f.process_wheel(-120, 2030));
         f.resolve_expired(2160);
         assert_eq!(f.drain_injections(), vec![120, 120, 120]);
+    }
+
+    #[test]
+    fn probe_rww_expiry_flips_leading_glitch_with_slow_second_tick() {
+        let mut f = ScrollFilter::new(false, 1200, true);
+        seed_confident_swipe(&mut f, -120, 100);
+        // After 500ms pause, 1 DN glitch -> 75ms -> UP -> 45ms -> UP (> 35ms fast threshold)
+        assert!(f.process_wheel(-120, 600));
+        assert!(f.process_wheel(120, 675));
+        assert!(f.process_wheel(120, 720));
+        f.resolve_expired(850);
+        assert_eq!(f.drain_injections(), vec![120, 120, 120]);
+        assert!(!f.process_wheel(120, 1000));
     }
 
     #[test]
@@ -958,6 +1222,47 @@ mod tests {
         assert!(f.process_wheel(120, 620));
         assert!(f.process_wheel(120, 640));
         assert!(!f.process_wheel(120, 660));
+    }
+
+    #[test]
+    fn multi_swipe_5_crisp_opposite_ticks_break_lock_on_expiry() {
+        let mut f = ScrollFilter::new(false, 1200, true);
+        seed_confident_swipe(&mut f, -120, 100);
+        // Swipe 1: 3 UP ticks at 250ms gap
+        assert!(f.process_wheel(120, 350));
+        assert!(f.process_wheel(120, 365));
+        assert!(f.process_wheel(120, 380));
+        f.resolve_expired(510);
+        let _ = f.drain_injections();
+        // Swipe 2: 2 crisp UP ticks -> total 5 crisp ticks break lock on expiry without flipping back
+        assert!(f.process_wheel(120, 660));
+        assert!(f.process_wheel(120, 675));
+        f.resolve_expired(800);
+        assert_eq!(f.drain_injections(), vec![120, 120]);
+        assert!(!f.process_wheel(120, 950));
+    }
+
+    #[test]
+    fn in_flight_return_tick_resets_cumulative_debt() {
+        let mut f = ScrollFilter::new(false, 1200, true);
+        seed_confident_swipe(&mut f, 120, 100);
+        // Swipe 1: 4 stuttering DN glitches (595ms) -> caught, cum=4
+        assert!(f.process_wheel(-120, 695));
+        assert!(f.process_wheel(-120, 714));
+        assert!(f.process_wheel(-120, 737));
+        assert!(f.process_wheel(-120, 794));
+        f.resolve_expired(920);
+        let _ = f.drain_injections();
+        // Swipe 2: DN, DN -> 89ms -> UP (return tick confirms UP and clears cumulative debt)
+        assert!(f.process_wheel(-120, 1185));
+        assert!(f.process_wheel(-120, 1207));
+        assert!(!f.process_wheel(120, 1296));
+        assert_eq!(f.drain_injections(), vec![120, 120]);
+        // Swipe 3: 2 DN glitches convert forward cleanly instead of triggering false multi-swipe flip
+        assert!(f.process_wheel(-120, 1603));
+        assert!(f.process_wheel(-120, 1624));
+        f.resolve_expired(1750);
+        assert_eq!(f.drain_injections(), vec![120, 120]);
     }
 
     #[test]

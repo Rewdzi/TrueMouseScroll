@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.1.3 - 2026-12-18
+
+- Upgraded swipe-start probing at launch and after pauses (`>= 1000 ms`) to catch two-tick `W -> W -> [65-120 ms] -> R` phase recoveries before emitting any wrong-direction ticks, and fixed `R -> [65-120 ms] -> W -> W` expiry recovery when the second tick is slower than `35 ms`.
+- Replaced blanket 4-tick reversal with cadence-aware crisp reversal detection (`4` crisp `<= 40 ms` notches after `>= 350 ms`, `3` crisp notches on expiry after `>= 400 ms`, `5` crisp notches across back-to-back swipes on expiry, and `5` notches at any gap/speed) while resetting cumulative glitch debt on confirmed in-flight bounces.
+- Verified at `99.80%` overall intended direction across all 8 real-world recordings (`4,045` notches: `100.00%` on 7 of 8 datasets including `213/213` on mixed natural-break scrolling, `251/254` on the master dataset with `0` freezes).
+
 ## 2.1.2 - 2026-12-18
 
 - Recognized sudden direction swaps earlier: lowered rapid reversal from 5 notches to 4, shortened the 3-notch switch window from `850 ms` to `600 ms`, shortened cumulative lock break from 7 notches to 6, and narrowed the backward reset zone to `500 ms`.
