@@ -7,6 +7,8 @@ pub const MIN_ADAPTIVE_MS: i32 = 60;
 pub const MAX_ADAPTIVE_MS: i32 = 300;
 pub const SUSTAINED_REVERSAL_GAP_MS: i64 = 180;
 pub const SUSTAINED_REVERSAL_TICKS: usize = 5;
+pub const STUTTER_5_MIN_GAP_MS: i64 = 350;
+pub const STUTTER_5_MAX_GAP_MS: i64 = 50;
 pub const CRISP_4_REVERSAL_MIN_GAP_MS: i64 = 350;
 pub const CRISP_3_EXPIRY_MIN_GAP_MS: i64 = 400;
 pub const CRISP_TICK_MAX_GAP_MS: i64 = 40;
@@ -76,7 +78,6 @@ pub struct ScrollFilter {
     swipe_start_gap_ms: i64,
     last_raw_at: i64,
     probe_items: Vec<ProbeItem>,
-    probe_is_long_pause: bool,
     probe_recovery_gap_ms: i64,
     pending: Vec<PendingItem>,
     pending_dir: i32,
@@ -112,7 +113,6 @@ impl ScrollFilter {
             swipe_start_gap_ms: 0,
             last_raw_at: 0,
             probe_items: Vec::with_capacity(2),
-            probe_is_long_pause: false,
             probe_recovery_gap_ms: 0,
             pending: Vec::with_capacity(5),
             pending_dir: 0,
@@ -263,14 +263,13 @@ impl ScrollFilter {
 
         let mut block = false;
 
-        // Handle an active swipe-start probe (1st tick after >= 420 ms, or up to 2 ticks at startup / after >= 1000 ms)
+        // Handle an active swipe-start probe (holds up to 2 same-dir ticks at startup or after >= 420 ms pause)
         if !self.probe_items.is_empty() {
             let probe_dir = self.probe_items[0].delta.signum();
             let last_probe_at = self.probe_items.last().unwrap().time_ms;
             if direction == probe_dir {
                 if self.pending.is_empty()
                     && self.probe_items.len() == 1
-                    && self.probe_is_long_pause
                     && now - last_probe_at < RECOVERY_MIN_GAP_MS
                 {
                     self.probe_items.push(ProbeItem {
@@ -334,7 +333,6 @@ impl ScrollFilter {
                 if self.forward_convert_mode
                     && self.probe_items.len() == 2
                     && self.pending.is_empty()
-                    && self.probe_is_long_pause
                     && (RECOVERY_MIN_GAP_MS..=RECOVERY_MAX_GAP_MS).contains(&gap_from_probe)
                 {
                     // Post-pause W -> W -> [65..120ms] -> R recovery: convert both held leading glitches cleanly
@@ -441,14 +439,12 @@ impl ScrollFilter {
             && self.pending.is_empty()
             && self.forward_convert_mode
         {
-            // Hold 1st tick after >= 420 ms pause (or up to 2 ticks at startup / after >= 1000 ms)
+            // Hold up to 2 ticks after >= 420 ms pause or startup to catch WR / WWR phase recoveries
             self.probe_items.push(ProbeItem {
                 history_seq: seq,
                 delta,
                 time_ms: now,
             });
-            self.probe_is_long_pause =
-                self.last_accepted_dir == 0 || since_prev_raw >= RECOVERY_AFTER_PAUSE_MS;
             self.probe_recovery_gap_ms = 0;
             ev.outcome = "HELD: swipe-start probe".to_string();
             block = true;
@@ -522,6 +518,10 @@ impl ScrollFilter {
                     POST_PAUSE_REVERSAL_TICKS
                 } else if self.pending_first_gap_ms >= SWITCH_ZONE_MS {
                     SWITCH_REVERSAL_TICKS
+                } else if self.pending_first_gap_ms < STUTTER_5_MIN_GAP_MS
+                    && self.pending_max_gap_ms > STUTTER_5_MAX_GAP_MS
+                {
+                    SUSTAINED_REVERSAL_TICKS + 1
                 } else {
                     SUSTAINED_REVERSAL_TICKS
                 };
@@ -697,7 +697,6 @@ impl ScrollFilter {
 
     fn clear_probe(&mut self) {
         self.probe_items.clear();
-        self.probe_is_long_pause = false;
         self.probe_recovery_gap_ms = 0;
     }
 
@@ -847,9 +846,9 @@ impl ScrollFilter {
                 return;
             }
 
-            // 4) Multi-swipe cumulative reversal on expiry (no return tick within 115 ms)
+            // 4) Multi-swipe cumulative reversal on expiry (require >= 3 ticks in breaking swipe so 1-2 tick glitches never false-flip)
             if self.swipe_real_ticks == 0
-                && item_count >= 2
+                && item_count >= CUMULATIVE_INLINE_MIN_TICKS
                 && (self.cumulative_opposite_ticks >= CUMULATIVE_REVERSAL_TICKS
                     || (self.cumulative_opposite_ticks >= CUMULATIVE_CRISP_EXPIRY_TICKS
                         && max_gap <= CUMULATIVE_CRISP_MAX_GAP_MS))
@@ -872,7 +871,8 @@ impl ScrollFilter {
                 if !item.instant_converted {
                     if confirmed_by_return
                         || (first_gap < RESET_ZONE_MS
-                            && self.cumulative_opposite_ticks < CUMULATIVE_REVERSAL_TICKS)
+                            && (self.cumulative_opposite_ticks < CUMULATIVE_REVERSAL_TICKS
+                                || item_count < CUMULATIVE_INLINE_MIN_TICKS))
                         || (item_count <= 2 && self.swipe_real_ticks > 0)
                     {
                         self.injections
@@ -1228,18 +1228,61 @@ mod tests {
     fn multi_swipe_5_crisp_opposite_ticks_break_lock_on_expiry() {
         let mut f = ScrollFilter::new(false, 1200, true);
         seed_confident_swipe(&mut f, -120, 100);
-        // Swipe 1: 3 UP ticks at 250ms gap
+        // Swipe 1: 2 UP ticks at 250ms gap
         assert!(f.process_wheel(120, 350));
         assert!(f.process_wheel(120, 365));
-        assert!(f.process_wheel(120, 380));
         f.resolve_expired(510);
         let _ = f.drain_injections();
-        // Swipe 2: 2 crisp UP ticks -> total 5 crisp ticks break lock on expiry without flipping back
+        // Swipe 2: 3 crisp UP ticks -> total 5 crisp ticks break lock on expiry without flipping back
         assert!(f.process_wheel(120, 660));
         assert!(f.process_wheel(120, 675));
-        f.resolve_expired(800);
-        assert_eq!(f.drain_injections(), vec![120, 120]);
+        assert!(f.process_wheel(120, 690));
+        f.resolve_expired(820);
+        assert_eq!(f.drain_injections(), vec![120, 120, 120]);
         assert!(!f.process_wheel(120, 950));
+    }
+
+    #[test]
+    fn consecutive_2_tick_glitches_do_not_break_lock_early() {
+        let mut f = ScrollFilter::new(false, 1200, true);
+        seed_confident_swipe(&mut f, 120, 100);
+        // Reproduces S79..S81 in visual diag: --, -, -- at ~300ms cadence must stay locked UP
+        assert!(f.process_wheel(-120, 384));
+        assert!(f.process_wheel(-120, 430));
+        f.resolve_expired(560);
+        assert_eq!(f.drain_injections(), vec![120, 120]);
+        assert!(f.process_wheel(-120, 737));
+        f.resolve_expired(870);
+        assert_eq!(f.drain_injections(), vec![120]);
+        assert!(f.process_wheel(-120, 1060));
+        assert!(f.process_wheel(-120, 1088));
+        f.resolve_expired(1220);
+        assert_eq!(f.drain_injections(), vec![120, 120]);
+    }
+
+    #[test]
+    fn mid_pause_646ms_wwr_probe_flips_both_leading_glitches() {
+        let mut f = ScrollFilter::new(false, 1200, true);
+        seed_confident_swipe(&mut f, 120, 100);
+        // Reproduces S36 in visual diag: 646ms gap, UP -> 49ms -> UP -> 75ms -> DN
+        assert!(f.process_wheel(120, 746));
+        assert!(f.process_wheel(120, 795));
+        assert!(!f.process_wheel(-120, 870));
+        assert_eq!(f.drain_injections(), vec![-120, -120]);
+    }
+
+    #[test]
+    fn stuttering_5_tick_mid_scroll_glitch_at_321ms_converts_forward() {
+        let mut f = ScrollFilter::new(false, 1200, true);
+        seed_confident_swipe(&mut f, -120, 100);
+        // Reproduces S38 in visual diag: 321ms gap, 5 UP ticks with 55ms stutter
+        assert!(f.process_wheel(120, 421));
+        assert!(f.process_wheel(120, 460));
+        assert!(f.process_wheel(120, 479));
+        assert!(f.process_wheel(120, 534));
+        assert!(f.process_wheel(120, 539));
+        f.resolve_expired(670);
+        assert_eq!(f.drain_injections(), vec![-120, -120, -120, -120, -120]);
     }
 
     #[test]

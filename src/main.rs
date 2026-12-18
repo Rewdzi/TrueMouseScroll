@@ -103,6 +103,7 @@ static STATE: OnceLock<SharedState> = OnceLock::new();
 static ENABLED: AtomicBool = AtomicBool::new(true);
 static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
 static CHECKING_UPDATES: AtomicBool = AtomicBool::new(false);
+static INJECT_LEAD_GAP: AtomicBool = AtomicBool::new(false);
 static HOOK_THREAD_ID: AtomicU32 = AtomicU32::new(0);
 static LAST_HOOK_ACTIVITY_MS: AtomicI64 = AtomicI64::new(0);
 static TOTAL_HOOK_RECOVERIES: AtomicU64 = AtomicU64::new(0);
@@ -302,6 +303,9 @@ unsafe extern "system" fn mouse_hook_proc(code: i32, wparam: WPARAM, lparam: LPA
                         (b, f.has_pending_work())
                     };
                     if has_work {
+                        if !blocked {
+                            INJECT_LEAD_GAP.store(true, Ordering::Release);
+                        }
                         state.wake.notify_one();
                     }
                     if blocked {
@@ -350,7 +354,16 @@ fn injection_thread_main() {
         }
 
         if ENABLED.load(Ordering::Relaxed) {
-            for delta in to_inject {
+            // Space burst injections by 3 ms (and wait 3 ms after a passing raw tick) so Windows
+            // delivers every WM_MOUSEWHEEL cleanly instead of dropping sub-millisecond overlaps.
+            let need_lead = INJECT_LEAD_GAP.swap(false, Ordering::AcqRel);
+            if need_lead {
+                thread::sleep(Duration::from_millis(3));
+            }
+            for (idx, delta) in to_inject.into_iter().enumerate() {
+                if idx > 0 {
+                    thread::sleep(Duration::from_millis(3));
+                }
                 inject_wheel_delta(delta);
             }
         }

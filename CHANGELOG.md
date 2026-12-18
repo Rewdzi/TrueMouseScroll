@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.1.4 - 2026-12-18
+
+- Spaced multi-tick `SendInput` replay bursts by `3 ms` (and after passing raw ticks) so Windows delivers every replayed `WM_MOUSEWHEEL` notch cleanly without dropping sub-millisecond overlapping events.
+- Extended two-tick `W -> W -> [65-120 ms] -> R` swipe-start phase-recovery probing to all pauses `>= 420 ms` (previously only `>= 1000 ms`), catching dirty mid-pause direction switches before any wrong-direction ticks leak.
+- Required at least `3` opposite ticks in the breaking swipe for multi-swipe cumulative lock breaks so consecutive 1–2 tick glitches during continuous scrolling no longer false-flip, and raised rapid stuttering `< 350 ms` bursts (`> 50 ms` gap) to `6` ticks.
+
 ## 2.1.3 - 2026-12-18
 
 - Upgraded swipe-start probing at launch and after pauses (`>= 1000 ms`) to catch two-tick `W -> W -> [65-120 ms] -> R` phase recoveries before emitting any wrong-direction ticks, and fixed `R -> [65-120 ms] -> W -> W` expiry recovery when the second tick is slower than `35 ms`.
