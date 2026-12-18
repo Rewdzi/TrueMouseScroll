@@ -13,8 +13,8 @@ pub const TOPUP_MAX_GAP_MS: i64 = 420;
 pub const TOPUP_MIN_MEDIAN: usize = 4;
 pub const TOPUP_SINGLE_SWIPE_MIN: usize = 5;
 pub const TOPUP_MAX_TARGET: usize = 6;
-pub const TOPUP_IDLE_MS: i64 = 100;
-pub const TOPUP_PACE_MS: i64 = 14;
+pub const TOPUP_IDLE_MS: i64 = 50;
+pub const TOPUP_PACE_MS: i64 = 6;
 pub const RECENT_SWIPES_CAPACITY: usize = 3;
 const WHEEL_DELTA: i32 = 120;
 pub const CRISP_3_EXPIRY_MIN_GAP_MS: i64 = 400;
@@ -26,7 +26,8 @@ pub const CUMULATIVE_CRISP_EXPIRY_TICKS: usize = 5;
 pub const CUMULATIVE_CRISP_MAX_GAP_MS: i64 = 45;
 pub const CUMULATIVE_INLINE_MIN_TICKS: usize = 3;
 pub const CONFIDENCE_TICKS: usize = 3;
-pub const HOLD_CONFIRM_MS: i64 = 115;
+pub const RAPID_HOLD_CONFIRM_MS: i64 = 55;
+pub const HOLD_CONFIRM_MS: i64 = 85;
 pub const POST_PAUSE_GUARD_MS: i64 = 125;
 pub const PROBE_GUARD_MS: i64 = 115;
 pub const PROBE_SECOND_TICK_MAX_GAP_MS: i64 = 75;
@@ -249,6 +250,16 @@ impl ScrollFilter {
             || self.swipe_needs_idle_topup_check()
     }
 
+    fn active_hold_limit_ms(&self) -> i64 {
+        if self.pending_after_pause {
+            POST_PAUSE_GUARD_MS
+        } else if self.pending_first_gap_ms < FAST_4_REVERSAL_MIN_GAP_MS {
+            RAPID_HOLD_CONFIRM_MS
+        } else {
+            HOLD_CONFIRM_MS
+        }
+    }
+
     pub fn next_hold_wait_ms(&self, now: i64) -> Option<u32> {
         let mut best: Option<u32> = None;
         let mut consider = |rem: i64| {
@@ -262,12 +273,7 @@ impl ScrollFilter {
             }
         }
         if !self.pending.is_empty() {
-            let limit = if self.pending_after_pause {
-                POST_PAUSE_GUARD_MS
-            } else {
-                HOLD_CONFIRM_MS
-            };
-            consider(limit - (now - self.pending_at));
+            consider(self.active_hold_limit_ms() - (now - self.pending_at));
         }
         if self.swipe_needs_idle_topup_check() {
             consider(TOPUP_IDLE_MS - (now - self.swipe_last_at));
@@ -288,11 +294,7 @@ impl ScrollFilter {
                 self.release_probe();
             }
         }
-        let limit = if self.pending_after_pause {
-            POST_PAUSE_GUARD_MS
-        } else {
-            HOLD_CONFIRM_MS
-        };
+        let limit = self.active_hold_limit_ms();
         if !self.pending.is_empty() && now - self.pending_at >= limit {
             self.flush_pending_on_expiry();
         }
@@ -558,6 +560,8 @@ impl ScrollFilter {
         } else if direction == self.last_accepted_dir {
             if !self.pending.is_empty() {
                 self.flush_pending_as_glitch(true);
+            } else if self.swipe_had_glitch {
+                self.cumulative_opposite_ticks = 0;
             }
             ev.outcome = "accepted: continuing".to_string();
             self.accept_direction(direction, now, 1, false);
@@ -663,8 +667,11 @@ impl ScrollFilter {
                     self.swipe_had_glitch = false;
                 } else if !self.pending_after_pause
                     && new_count == 1
-                    && self.swipe_real_ticks >= 2
-                    && self.cumulative_opposite_ticks < 3
+                    && ((self.swipe_real_ticks >= 2 && self.cumulative_opposite_ticks < 3)
+                        || (self.swipe_real_ticks == 0
+                            && self.pending_first_gap_ms < FAST_4_REVERSAL_MIN_GAP_MS
+                            && self.dir_confidence_ticks >= CONFIDENCE_TICKS
+                            && self.cumulative_opposite_ticks < 2))
                     && self.forward_convert_mode
                     && self.last_accepted_dir != 0
                 {
@@ -1082,7 +1089,7 @@ impl ScrollFilter {
             self.cumulative_opposite_ticks =
                 self.cumulative_opposite_ticks.saturating_sub(item_count);
         }
-        let expiry_time = self.pending_at + HOLD_CONFIRM_MS;
+        let expiry_time = self.pending_at + self.active_hold_limit_ms();
         self.clear_pending();
         if !confirmed_by_return && converted_any {
             self.maybe_schedule_topup(expiry_time);
@@ -1225,13 +1232,14 @@ mod tests {
     fn triple_tick_glitch_burst_converts_forward_without_freezing() {
         let mut f = ScrollFilter::new(false, 1200, true);
         seed_confident_swipe(&mut f, 120, 100);
+        // 300ms rapid continuous cadence: tick 1 converts instantly (0ms), ticks 2-3 flush after 55ms
         assert!(f.process_wheel(-120, 400));
-        assert!(f.drain_injections().is_empty());
+        assert_eq!(f.drain_injections(), vec![120]);
         assert!(f.process_wheel(-120, 415));
         assert!(f.process_wheel(-120, 435));
         assert!(f.drain_injections().is_empty());
-        f.resolve_expired(560);
-        assert_eq!(f.drain_injections(), vec![120, 120, 120]);
+        f.resolve_expired(500);
+        assert_eq!(f.drain_injections(), vec![120, 120]);
         assert!(!f.process_wheel(120, 750));
     }
 
@@ -1393,17 +1401,17 @@ mod tests {
     fn consecutive_2_tick_glitches_do_not_break_lock_early() {
         let mut f = ScrollFilter::new(false, 1200, true);
         seed_confident_swipe(&mut f, 120, 100);
-        // Reproduces S79..S81 in visual diag: --, -, -- at ~300ms cadence must stay locked UP
+        // Reproduces S79..S81 in visual diag: --, -, -- at ~300ms cadence must stay locked UP with 0ms start
         assert!(f.process_wheel(-120, 384));
         assert!(f.process_wheel(-120, 430));
-        f.resolve_expired(560);
+        f.resolve_expired(500);
         assert_eq!(f.drain_injections(), vec![120, 120]);
         assert!(f.process_wheel(-120, 737));
-        f.resolve_expired(870);
+        f.resolve_expired(810);
         assert_eq!(f.drain_injections(), vec![120]);
         assert!(f.process_wheel(-120, 1060));
         assert!(f.process_wheel(-120, 1088));
-        f.resolve_expired(1220);
+        f.resolve_expired(1160);
         assert_eq!(f.drain_injections(), vec![120, 120]);
     }
 
@@ -1433,11 +1441,11 @@ mod tests {
         assert!(f.process_wheel(-120, 762));
         assert!(!f.process_wheel(120, 851));
         assert_eq!(f.drain_injections(), vec![120, 120]);
-        // Swipe 3: 3 DN glitches convert forward cleanly instead of triggering false multi-swipe flip
+        // Swipe 3: 3 DN glitches convert forward cleanly (tick 1 instant, ticks 2-3 on 55ms expiry)
         assert!(f.process_wheel(-120, 1150));
         assert!(f.process_wheel(-120, 1170));
         assert!(f.process_wheel(-120, 1190));
-        f.resolve_expired(1330);
+        f.resolve_expired(1260);
         assert_eq!(f.drain_injections(), vec![120, 120, 120]);
     }
 
@@ -1581,14 +1589,15 @@ mod tests {
         let mut f = ScrollFilter::new(false, 1200, true);
         f.consistent_distance_mode = false;
         seed_confident_swipe(&mut f, -120, 100);
-        // Continuous scrolling (< 350 ms gap, e.g. 319 ms): 4 opposite glitches stay locked DOWN and convert forward
+        // Continuous scrolling (< 350 ms gap, e.g. 319 ms): tick 1 converts instantly (0 ms), ticks 2-4 flush after 55 ms
         assert!(f.process_wheel(120, 419)); // 319 ms gap
+        assert_eq!(f.drain_injections(), vec![-120]);
         assert!(f.process_wheel(120, 450));
         assert!(f.process_wheel(120, 490));
         assert!(f.process_wheel(120, 505));
         assert_eq!(f.total_sustained_reversals, 0);
-        f.resolve_expired(630);
-        assert_eq!(f.drain_injections(), vec![-120, -120, -120, -120]);
+        f.resolve_expired(570);
+        assert_eq!(f.drain_injections(), vec![-120, -120, -120]);
         assert!(!f.process_wheel(-120, 780));
     }
 
@@ -1597,6 +1606,7 @@ mod tests {
         let mut f = ScrollFilter::new(false, 1200, true);
         seed_confident_swipe(&mut f, -120, 100);
         assert!(f.process_wheel(120, 419)); // 319 ms gap
+        let _ = f.drain_injections();
         assert!(f.process_wheel(120, 434));
         assert!(f.process_wheel(120, 449));
         assert!(f.process_wheel(120, 464));
@@ -1614,10 +1624,10 @@ mod tests {
         assert!(f.process_wheel(-120, t2 + 290));
         assert!(f.process_wheel(-120, t2 + 310));
         assert_eq!(f.topup_target(), Some(6));
-        f.resolve_expired(t2 + 600);
+        f.resolve_expired(t2 + 500);
         assert_eq!(f.drain_injections(), vec![120, 120, 120, 120, 120, 120]);
         assert_eq!(f.total_distance_topups, 4);
-        assert_eq!(f.next_hold_wait_ms(t2 + 600), None);
+        assert_eq!(f.next_hold_wait_ms(t2 + 500), None);
     }
 
     #[test]
@@ -1627,22 +1637,23 @@ mod tests {
         let t1 = seed_clean_swipe(&mut f, -120, 1000, 5);
         let t2 = seed_clean_swipe(&mut f, -120, t1 + 250, 5);
         let t3 = seed_clean_swipe(&mut f, -120, t2 + 250, 5);
-        // Short 2-tick pure glitch swipe at 260 ms gap (< 420 ms)
+        // Short 2-tick pure glitch swipe at 260 ms gap (< 350 ms): tick 1 converts at 0 ms!
         assert!(f.process_wheel(120, t3 + 260));
+        assert_eq!(f.drain_injections(), vec![-120]);
         assert!(f.process_wheel(120, t3 + 280));
         assert_eq!(f.topup_target(), Some(5));
-        // Hold expires at t3 + 280 + 115 = t3 + 395: converts 2 ticks, paces 3 more at +14, +28, +42 ms
-        f.resolve_expired(t3 + 395);
-        assert_eq!(f.drain_injections(), vec![-120, -120]);
-        assert_eq!(f.next_hold_wait_ms(t3 + 395), Some(TOPUP_PACE_MS as u32));
-        f.resolve_expired(t3 + 409);
+        // Rapid hold expires at t3 + 280 + 55 = t3 + 335: converts tick 2, paces 3 more at +6, +12, +18 ms
+        f.resolve_expired(t3 + 335);
         assert_eq!(f.drain_injections(), vec![-120]);
-        f.resolve_expired(t3 + 423);
+        assert_eq!(f.next_hold_wait_ms(t3 + 335), Some(TOPUP_PACE_MS as u32));
+        f.resolve_expired(t3 + 341);
         assert_eq!(f.drain_injections(), vec![-120]);
-        f.resolve_expired(t3 + 437);
+        f.resolve_expired(t3 + 347);
+        assert_eq!(f.drain_injections(), vec![-120]);
+        f.resolve_expired(t3 + 353);
         assert_eq!(f.drain_injections(), vec![-120]);
         // Zero spin once complete
-        assert_eq!(f.next_hold_wait_ms(t3 + 437), None);
+        assert_eq!(f.next_hold_wait_ms(t3 + 353), None);
         assert_eq!(f.total_distance_topups, 3);
     }
 
@@ -1654,10 +1665,10 @@ mod tests {
         let t2 = seed_clean_swipe(&mut f, -120, t1 + 250, 2);
         let t3 = seed_clean_swipe(&mut f, -120, t2 + 250, 2);
         assert!(f.process_wheel(120, t3 + 260));
-        f.resolve_expired(t3 + 600);
+        f.resolve_expired(t3 + 500);
         assert_eq!(f.drain_injections(), vec![-120]);
         assert_eq!(f.total_distance_topups, 0);
-        assert_eq!(f.next_hold_wait_ms(t3 + 600), None);
+        assert_eq!(f.next_hold_wait_ms(t3 + 500), None);
     }
 
     #[test]
@@ -1668,7 +1679,7 @@ mod tests {
         let t3 = seed_clean_swipe(&mut f, -120, t2 + 250, 6);
         // Glitch after >= 420 ms pause must NOT top up
         assert!(f.process_wheel(120, t3 + 450));
-        f.resolve_expired(t3 + 800);
+        f.resolve_expired(t3 + 700);
         assert_eq!(f.drain_injections(), vec![-120]);
         assert_eq!(f.total_distance_topups, 0);
 
@@ -1676,17 +1687,18 @@ mod tests {
         let t4 = seed_clean_swipe(&mut f, -120, t3 + 1100, 6);
         let t5 = seed_clean_swipe(&mut f, -120, t4 + 250, 6);
         assert!(f.process_wheel(120, t5 + 240));
-        f.resolve_expired(t5 + 355);
-        assert_eq!(f.drain_injections(), vec![-120]); // 1 converted, 5 queued
-        f.resolve_expired(t5 + 369);
-        assert_eq!(f.drain_injections(), vec![-120]); // 1 paced tick delivered
-        // User scrolls again before the remaining 4 paced ticks fire -> cancels them cleanly
-        assert!(!f.process_wheel(-120, t5 + 375));
+        assert_eq!(f.drain_injections(), vec![-120]); // 1 instant-converted at 0ms
+        f.resolve_expired(t5 + 295); // 55ms expiry schedules 5 paced ticks
         assert!(f.drain_injections().is_empty());
-        f.resolve_expired(t5 + 600);
+        f.resolve_expired(t5 + 301);
+        assert_eq!(f.drain_injections(), vec![-120]); // 1 paced tick delivered at +6ms
+        // User scrolls again before the remaining 4 paced ticks fire -> cancels them cleanly
+        assert!(!f.process_wheel(-120, t5 + 304));
+        assert!(f.drain_injections().is_empty());
+        f.resolve_expired(t5 + 500);
         assert!(f.drain_injections().is_empty());
         assert_eq!(f.total_distance_topups, 1);
-        assert_eq!(f.next_hold_wait_ms(t5 + 600), None);
+        assert_eq!(f.next_hold_wait_ms(t5 + 500), None);
     }
 
     #[test]
@@ -1695,18 +1707,19 @@ mod tests {
         let t1 = seed_clean_swipe(&mut f, -120, 1000, 5);
         let t2 = seed_clean_swipe(&mut f, -120, t1 + 250, 5);
         let t3 = seed_clean_swipe(&mut f, -120, t2 + 250, 5);
-        // Mixed glitched swipe: 1 wrong tick then 1 right tick (total 2 emitted, needs 3 more after 100ms idle)
+        // Mixed glitched swipe: tick 1 instant-converted at 0ms, tick 2 passes (total 2 emitted, needs 3 more after 50ms idle)
         assert!(f.process_wheel(120, t3 + 240));
+        assert_eq!(f.drain_injections(), vec![-120]);
         assert!(!f.process_wheel(-120, t3 + 270));
-        assert_eq!(f.drain_injections(), vec![-120]); // confirmed bounce converted
+        assert!(f.drain_injections().is_empty());
         assert!(f.has_pending_work());
         assert_eq!(f.next_hold_wait_ms(t3 + 270), Some(TOPUP_IDLE_MS as u32));
-        f.resolve_expired(t3 + 370); // schedules 3 paced ticks at +14, +28, +42 ms
+        f.resolve_expired(t3 + 320); // schedules 3 paced ticks at +6, +12, +18 ms
         assert!(f.drain_injections().is_empty());
-        f.resolve_expired(t3 + 420);
+        f.resolve_expired(t3 + 345);
         assert_eq!(f.drain_injections(), vec![-120, -120, -120]);
         assert_eq!(f.total_distance_topups, 3);
-        assert_eq!(f.next_hold_wait_ms(t3 + 420), None);
+        assert_eq!(f.next_hold_wait_ms(t3 + 345), None);
     }
 
     #[test]
@@ -1715,14 +1728,14 @@ mod tests {
         f.consistent_distance_mode = false;
         // Reproduces S7->S8(1W)->S9(2W)->S10(4W)->S11(4R) in v217_visual_diag: must stay locked UP
         let t = seed_clean_swipe(&mut f, 120, 1000, 4);
-        // S8: 1 wrong DOWN tick at 262ms
+        // S8: 1 wrong DOWN tick at 262ms (instant-converted at 0ms)
         assert!(f.process_wheel(-120, t + 262));
-        f.resolve_expired(t + 400);
+        f.resolve_expired(t + 340);
         assert_eq!(f.drain_injections(), vec![120]);
         // S9: 2 wrong DOWN ticks at 342ms
         assert!(f.process_wheel(-120, t + 604));
         assert!(f.process_wheel(-120, t + 635));
-        f.resolve_expired(t + 770);
+        f.resolve_expired(t + 710);
         assert_eq!(f.drain_injections(), vec![120, 120]);
         // S10: 4 wrong DOWN ticks at 324ms (< 350ms) must stay locked UP instead of falsely flipping DOWN
         assert!(f.process_wheel(-120, t + 959));
@@ -1730,7 +1743,7 @@ mod tests {
         assert!(f.process_wheel(-120, t + 985));
         assert!(f.process_wheel(-120, t + 1008));
         assert_eq!(f.total_sustained_reversals, 0);
-        f.resolve_expired(t + 1140);
+        f.resolve_expired(t + 1080);
         assert_eq!(f.drain_injections(), vec![120, 120, 120, 120]);
         // S11: real UP ticks pass through cleanly
         assert!(!f.process_wheel(120, t + 1308));

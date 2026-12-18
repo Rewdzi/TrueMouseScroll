@@ -336,11 +336,41 @@ unsafe extern "system" fn mouse_hook_proc(code: i32, wparam: WPARAM, lparam: LPA
     CallNextHookEx(null_mut(), code, wparam, lparam)
 }
 
+#[link(name = "winmm")]
+extern "system" {
+    fn timeBeginPeriod(u_period: u32) -> u32;
+    fn timeEndPeriod(u_period: u32) -> u32;
+}
+
+struct HighResTimerGuard(bool);
+
+impl HighResTimerGuard {
+    fn set(&mut self, active: bool) {
+        if active != self.0 {
+            unsafe {
+                if active {
+                    timeBeginPeriod(1);
+                } else {
+                    timeEndPeriod(1);
+                }
+            }
+            self.0 = active;
+        }
+    }
+}
+
+impl Drop for HighResTimerGuard {
+    fn drop(&mut self) {
+        self.set(false);
+    }
+}
+
 fn injection_thread_main() {
     unsafe {
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
     }
     let state = STATE.get().unwrap();
+    let mut hi_res = HighResTimerGuard(false);
     loop {
         if SHUTTING_DOWN.load(Ordering::Relaxed) {
             break;
@@ -356,16 +386,19 @@ fn injection_thread_main() {
                 f.resolve_expired(now);
                 let items = f.drain_injections();
                 if !items.is_empty() {
+                    hi_res.set(true);
                     to_inject = items;
                     break;
                 }
                 if let Some(wait_ms) = f.next_hold_wait_ms(now) {
+                    hi_res.set(true);
                     let (g, _) = state
                         .wake
                         .wait_timeout(f, Duration::from_millis(wait_ms as u64))
                         .unwrap();
                     f = g;
                 } else {
+                    hi_res.set(false);
                     f = state.wake.wait(f).unwrap();
                 }
             }

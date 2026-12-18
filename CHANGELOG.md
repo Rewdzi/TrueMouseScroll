@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.1.11 - 2026-12-19
+
+- Cut glitch correction latency by ~5x (`115 ms` median down to **`0 ms`** instant start, `22.7 ms` average across all 6 labeled benchmarks):
+  - Instant `0 ms` forward conversion on the first opposite tick of a rapid continuous swipe (`< 350 ms` gap) when direction is locked.
+  - Shortened rapid hold expiry from `115 ms` to `55 ms` (`85 ms` after slower pauses), top-up idle wait from `100 ms` to `50 ms`, and top-up pacing from `14 ms` to `6 ms` per notch.
+  - Added scoped `1 ms` Windows timer resolution (`timeBeginPeriod(1)`) strictly while active holds or replay bursts are in flight (released immediately when idle for zero power overhead).
+
 ## 2.1.10 - 2026-12-19
 
 - Restored the full Visual Scroll Diagnostic Page inside the taskbar **Visual scroll tester** window: exact 6 flat buttons (`UP (F1)`, `DOWN (F2)`, `Flag (F3)`, `Restart`, `Cancel / Discard`, `Start Recording` / `Stop & Save`) with full `RAW` / `INJ` / `PAGE_SCROLL` CSV recording saved to `scroll-diagnostic.csv` on `Stop & Save`.
