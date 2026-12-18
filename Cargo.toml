@@ -1,8 +1,8 @@
 [package]
 name = "true-mouse-scroll"
-version = "2.0.4"
+version = "2.0.5"
 edition = "2021"
-description = "Stops a worn Windows mouse wheel from randomly scrolling the wrong way."
+description = "Stops a worn mouse wheel from randomly scrolling the wrong way."
 license = "MIT"
 authors = ["Rewdzi"]
 repository = "https://github.com/Rewdzi/TrueMouseScroll"
@@ -20,6 +20,7 @@ path = "src/bin/setup.rs"
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
+    "Win32_Networking_WinHttp",
     "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_DataExchange",

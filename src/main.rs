@@ -21,6 +21,12 @@ use windows_sys::Win32::Graphics::Gdi::{
     CreateFontW, DeleteObject, GetStockObject, COLOR_WINDOW, DEFAULT_CHARSET, DEFAULT_GUI_FONT,
     FIXED_PITCH, FW_NORMAL, HFONT,
 };
+use windows_sys::Win32::Networking::WinHttp::{
+    WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders,
+    WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetTimeouts,
+    INTERNET_DEFAULT_HTTPS_PORT, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_FLAG_SECURE,
+    WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
+};
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
 };
@@ -38,8 +44,8 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_WHEEL, MOUSEINPUT,
 };
 use windows_sys::Win32::UI::Shell::{
-    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
-    NOTIFYICONDATAW,
+    ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE,
+    NIM_MODIFY, NOTIFYICONDATAW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CallNextHookEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
@@ -48,14 +54,14 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     PostThreadMessageW, RegisterClassW, RegisterWindowMessageW, SendMessageW, SetForegroundWindow,
     SetTimer, SetWindowTextW, SetWindowsHookExW, ShowWindow, TrackPopupMenuEx, TranslateMessage,
     UnhookWindowsHookEx, CW_USEDEFAULT, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE,
-    ES_READONLY, HHOOK, HICON, IDC_ARROW, IDI_APPLICATION, MB_ICONERROR, MB_OK, MF_CHECKED,
-    MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, MSLLHOOKSTRUCT, PBT_APMRESUMEAUTOMATIC,
-    PBT_APMRESUMESUSPEND, PM_NOREMOVE, SW_HIDE, SW_RESTORE, SW_SHOW, TPM_BOTTOMALIGN,
-    TPM_LEFTALIGN, TPM_RETURNCMD, WH_MOUSE_LL, WM_APP, WM_CLOSE, WM_COMMAND, WM_DESTROY,
-    WM_LBUTTONUP, WM_MOUSEWHEEL, WM_NULL, WM_POWERBROADCAST, WM_QUIT, WM_RBUTTONUP, WM_SETFONT,
-    WM_SIZE, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_CAPTION, WS_CHILD, WS_HSCROLL,
-    WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW, WS_SYSMENU, WS_THICKFRAME, WS_VISIBLE, WS_VSCROLL,
-    WTS_CONSOLE_CONNECT, WTS_SESSION_UNLOCK,
+    ES_READONLY, HHOOK, HICON, IDC_ARROW, IDI_APPLICATION, IDYES, MB_ICONERROR, MB_ICONINFORMATION,
+    MB_OK, MB_YESNO, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG,
+    MSLLHOOKSTRUCT, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND, PM_NOREMOVE, SW_HIDE, SW_RESTORE,
+    SW_SHOW, SW_SHOWNORMAL, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD, WH_MOUSE_LL, WM_APP,
+    WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_LBUTTONUP, WM_MOUSEWHEEL, WM_NULL, WM_POWERBROADCAST,
+    WM_QUIT, WM_RBUTTONUP, WM_SETFONT, WM_SIZE, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSW,
+    WS_CAPTION, WS_CHILD, WS_HSCROLL, WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW, WS_SYSMENU,
+    WS_THICKFRAME, WS_VISIBLE, WS_VSCROLL, WTS_CONSOLE_CONNECT, WTS_SESSION_UNLOCK,
 };
 
 const WM_APP_TRAY: u32 = WM_APP + 1;
@@ -78,7 +84,9 @@ const CMD_LOCK_1200: u32 = 1013;
 const CMD_LOCK_1500: u32 = 1014;
 const CMD_SHOW_LOG: u32 = 1020;
 const CMD_RESET_LOG: u32 = 1021;
+const CMD_CHECK_UPDATES: u32 = 1030;
 const CMD_EXIT: u32 = 1099;
+const RELEASES_URL: &str = "https://github.com/Rewdzi/TrueMouseScroll/releases/latest";
 
 // Log window child control IDs
 const CTRL_EDIT: isize = 2001;
@@ -95,6 +103,7 @@ struct SharedState {
 static STATE: OnceLock<SharedState> = OnceLock::new();
 static ENABLED: AtomicBool = AtomicBool::new(true);
 static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
+static CHECKING_UPDATES: AtomicBool = AtomicBool::new(false);
 static HOOK_THREAD_ID: AtomicU32 = AtomicU32::new(0);
 static LAST_HOOK_ACTIVITY_MS: AtomicI64 = AtomicI64::new(0);
 static TOTAL_HOOK_RECOVERIES: AtomicU64 = AtomicU64::new(0);
@@ -492,6 +501,7 @@ fn show_tray_menu(hwnd: HWND) {
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
         add_item(menu, CMD_SHOW_LOG, "Show live scroll log", false);
         add_item(menu, CMD_RESET_LOG, "Reset scroll log", false);
+        add_item(menu, CMD_CHECK_UPDATES, "Check for updates...", false);
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
         add_item(menu, CMD_EXIT, "Exit", false);
 
@@ -574,6 +584,7 @@ fn handle_menu_command(hwnd: HWND, cmd: u32) {
             state.filter.lock().unwrap().reset_diagnostics();
             refresh_log_window();
         }
+        CMD_CHECK_UPDATES => start_update_check(),
         CMD_EXIT => unsafe {
             PostQuitMessage(0);
         },
@@ -905,6 +916,169 @@ fn cleanup() {
     }
 }
 
+fn open_releases_page() {
+    let op = wide("open");
+    let url = wide(RELEASES_URL);
+    unsafe {
+        ShellExecuteW(null_mut(), op.as_ptr(), url.as_ptr(), null(), null(), SW_SHOWNORMAL);
+    }
+}
+
+fn parse_semver(tag: &str) -> Option<(u32, u32, u32)> {
+    let trimmed = tag.trim().trim_start_matches(['v', 'V']);
+    let core = trimmed.split('-').next()?;
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse::<u32>().ok()?;
+    let minor = parts.next()?.parse::<u32>().ok()?;
+    let patch = parts.next().unwrap_or("0").parse::<u32>().ok()?;
+    Some((major, minor, patch))
+}
+
+fn is_newer_version(latest: &str, current: &str) -> bool {
+    match (parse_semver(latest), parse_semver(current)) {
+        (Some(l), Some(c)) => l > c,
+        _ => false,
+    }
+}
+
+fn extract_json_tag_name(body: &str) -> Option<String> {
+    let key = "\"tag_name\"";
+    let start = body.find(key)? + key.len();
+    let rest = body[start..].trim_start();
+    let rest = rest.strip_prefix(':')?.trim_start();
+    let rest = rest.strip_prefix('"')?;
+    let end = rest.find('"')?;
+    Some(rest[..end].to_string())
+}
+
+fn fetch_latest_release_tag() -> Option<String> {
+    unsafe {
+        let agent = wide("TrueMouseScroll");
+        let session = WinHttpOpen(
+            agent.as_ptr(),
+            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+            null(),
+            null(),
+            0,
+        );
+        if session.is_null() {
+            return None;
+        }
+        WinHttpSetTimeouts(session, 5000, 5000, 5000, 5000);
+
+        let host = wide("api.github.com");
+        let conn = WinHttpConnect(session, host.as_ptr(), INTERNET_DEFAULT_HTTPS_PORT, 0);
+        if conn.is_null() {
+            WinHttpCloseHandle(session);
+            return None;
+        }
+
+        let verb = wide("GET");
+        let path = wide("/repos/Rewdzi/TrueMouseScroll/releases/latest");
+        let req = WinHttpOpenRequest(
+            conn,
+            verb.as_ptr(),
+            path.as_ptr(),
+            null(),
+            null(),
+            null(),
+            WINHTTP_FLAG_SECURE,
+        );
+        if req.is_null() {
+            WinHttpCloseHandle(conn);
+            WinHttpCloseHandle(session);
+            return None;
+        }
+
+        let mut result = None;
+        if WinHttpSendRequest(req, null(), 0, null(), 0, 0, 0) != 0
+            && WinHttpReceiveResponse(req, null_mut()) != 0
+        {
+            let mut status: u32 = 0;
+            let mut status_size = size_of::<u32>() as u32;
+            let ok_status = WinHttpQueryHeaders(
+                req,
+                WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                null(),
+                &mut status as *mut u32 as *mut _,
+                &mut status_size,
+                null_mut(),
+            ) != 0
+                && status == 200;
+
+            if ok_status {
+                let mut body = Vec::with_capacity(8192);
+                let mut buf = [0u8; 4096];
+                loop {
+                    let mut read: u32 = 0;
+                    if WinHttpReadData(req, buf.as_mut_ptr() as *mut _, buf.len() as u32, &mut read) == 0
+                        || read == 0
+                    {
+                        break;
+                    }
+                    body.extend_from_slice(&buf[..read as usize]);
+                    if body.len() >= 65_536 {
+                        break;
+                    }
+                }
+                if let Ok(text) = std::str::from_utf8(&body) {
+                    result = extract_json_tag_name(text);
+                }
+            }
+        }
+
+        WinHttpCloseHandle(req);
+        WinHttpCloseHandle(conn);
+        WinHttpCloseHandle(session);
+        result
+    }
+}
+
+fn start_update_check() {
+    if CHECKING_UPDATES.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let _ = thread::Builder::new()
+        .name("TrueMouseScroll-UpdateCheck".into())
+        .spawn(|| {
+            let current = env!("CARGO_PKG_VERSION");
+            let title = wide("True Mouse Scroll");
+            match fetch_latest_release_tag() {
+                Some(tag) if is_newer_version(&tag, current) => {
+                    let clean_tag = tag.trim_start_matches(['v', 'V']);
+                    let msg = wide(&format!(
+                        "True Mouse Scroll v{} is available (you have v{}).\r\n\r\nOpen the download page?",
+                        clean_tag, current
+                    ));
+                    let ans = unsafe {
+                        MessageBoxW(null_mut(), msg.as_ptr(), title.as_ptr(), MB_YESNO | MB_ICONINFORMATION)
+                    };
+                    if ans == IDYES {
+                        open_releases_page();
+                    }
+                }
+                Some(_) => {
+                    let msg = wide(&format!("You are already running the latest version (v{}).", current));
+                    unsafe {
+                        MessageBoxW(null_mut(), msg.as_ptr(), title.as_ptr(), MB_OK | MB_ICONINFORMATION);
+                    }
+                }
+                None => {
+                    let msg = wide(
+                        "Could not check GitHub for updates right now.\r\n\r\nOpen the releases page in your browser?",
+                    );
+                    let ans = unsafe {
+                        MessageBoxW(null_mut(), msg.as_ptr(), title.as_ptr(), MB_YESNO | MB_ICONINFORMATION)
+                    };
+                    if ans == IDYES {
+                        open_releases_page();
+                    }
+                }
+            }
+            CHECKING_UPDATES.store(false, Ordering::SeqCst);
+        });
+}
+
 #[cfg(test)]
 mod abi_tests {
     use super::*;
@@ -913,5 +1087,14 @@ mod abi_tests {
     fn input_struct_size_matches_platform_abi() {
         let expected = if size_of::<usize>() == 8 { 40 } else { 28 };
         assert_eq!(size_of::<INPUT>(), expected);
+    }
+
+    #[test]
+    fn release_tag_extraction_and_semver_comparison_work() {
+        let sample = r#"{"id":1,"tag_name": "v2.1.0","draft":false}"#;
+        assert_eq!(extract_json_tag_name(sample).as_deref(), Some("v2.1.0"));
+        assert!(is_newer_version("v2.1.0", "2.0.5"));
+        assert!(!is_newer_version("v2.0.5", "2.0.5"));
+        assert!(!is_newer_version("v2.0.4", "2.0.5"));
     }
 }
