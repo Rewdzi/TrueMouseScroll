@@ -51,7 +51,9 @@ pub struct ScrollFilter {
     last_accepted_at: i64,
     dir_confidence_ticks: usize,
     cumulative_opposite_ticks: usize,
+    same_dir_streak: usize,
     swipe_ticks: usize,
+    swipe_real_ticks: usize,
     swipe_had_glitch: bool,
     swipe_last_at: i64,
     swipe_last_abs_delta: i32,
@@ -83,7 +85,9 @@ impl ScrollFilter {
             last_accepted_at: 0,
             dir_confidence_ticks: 0,
             cumulative_opposite_ticks: 0,
+            same_dir_streak: 0,
             swipe_ticks: 0,
+            swipe_real_ticks: 0,
             swipe_had_glitch: false,
             swipe_last_at: 0,
             swipe_last_abs_delta: 120,
@@ -117,6 +121,7 @@ impl ScrollFilter {
         self.last_accepted_at = 0;
         self.dir_confidence_ticks = 0;
         self.cumulative_opposite_ticks = 0;
+        self.same_dir_streak = 0;
         self.reset_swipe_state();
         self.injections.clear();
         self.clear_pending();
@@ -124,6 +129,7 @@ impl ScrollFilter {
 
     fn reset_swipe_state(&mut self) {
         self.swipe_ticks = 0;
+        self.swipe_real_ticks = 0;
         self.swipe_had_glitch = false;
         self.swipe_last_at = 0;
     }
@@ -132,6 +138,7 @@ impl ScrollFilter {
         self.swipe_fill_mode
             && self.forward_convert_mode
             && self.swipe_had_glitch
+            && self.swipe_real_ticks > 0
             && self.last_accepted_dir != 0
             && self.swipe_ticks > 0
             && self.swipe_ticks < SWIPE_TARGET_TICKS
@@ -219,6 +226,7 @@ impl ScrollFilter {
         self.resolve_expired(now);
         if self.swipe_last_at == 0 || now - self.swipe_last_at >= SWIPE_GAP_MS {
             self.swipe_ticks = 0;
+            self.swipe_real_ticks = 0;
             self.swipe_had_glitch = false;
         }
         self.swipe_last_at = now;
@@ -251,16 +259,19 @@ impl ScrollFilter {
 
         if self.last_accepted_dir == 0 {
             ev.outcome = "accepted: initial".to_string();
-            self.accept_direction(direction, now, 1);
+            self.accept_direction(direction, now, 1, true);
             self.swipe_ticks += 1;
+            self.swipe_real_ticks += 1;
         } else if direction == self.last_accepted_dir {
             if !self.pending.is_empty() {
                 self.flush_pending_as_glitch(true);
             }
             ev.outcome = "accepted: continuing".to_string();
-            self.accept_direction(direction, now, 1);
+            self.accept_direction(direction, now, 1, false);
             self.swipe_ticks += 1;
+            self.swipe_real_ticks += 1;
         } else {
+            self.same_dir_streak = 0;
             let since_accepted = now - self.last_accepted_at;
             ev.opposition_gap_ms = since_accepted.clamp(0, i32::MAX as i64) as i32;
 
@@ -269,8 +280,9 @@ impl ScrollFilter {
             if self.dir_confidence_ticks < CONFIDENCE_TICKS && since_accepted >= HOLD_CONFIRM_MS {
                 self.clear_pending();
                 ev.outcome = "accepted: unconfirmed direction override".to_string();
-                self.accept_direction(direction, now, 1);
+                self.accept_direction(direction, now, 1, true);
                 self.swipe_ticks = 1;
+                self.swipe_real_ticks = 1;
                 self.swipe_had_glitch = false;
             } else if since_accepted >= active_lock as i64 && self.pending.is_empty() {
                 self.pending.push(PendingItem {
@@ -321,13 +333,15 @@ impl ScrollFilter {
                         "accepted: sustained reversal".to_string()
                     };
                     self.total_sustained_reversals += 1;
-                    // Post-pause 2-tick reversal starts at 2 ticks (needs 1 more real tick for full lock confidence)
+                    // Post-pause reversal starts at held+1 ticks (needs 3 total for full lock confidence)
                     let seed_ticks = if was_after_pause { held_len + 1 } else { CONFIDENCE_TICKS };
-                    self.accept_direction(direction, now, seed_ticks);
+                    self.accept_direction(direction, now, seed_ticks, true);
                     self.swipe_ticks = held_len + 1;
+                    self.swipe_real_ticks = held_len + 1;
                     self.swipe_had_glitch = false;
                 } else if !self.pending_after_pause
                     && new_count == 1
+                    && self.cumulative_opposite_ticks < 3
                     && self.forward_convert_mode
                     && self.last_accepted_dir != 0
                 {
@@ -460,14 +474,21 @@ impl ScrollFilter {
         out
     }
 
-    fn accept_direction(&mut self, direction: i32, now: i64, ticks: usize) {
+    fn accept_direction(&mut self, direction: i32, now: i64, ticks: usize, reset_cumulative: bool) {
         if self.last_accepted_dir == direction {
             self.dir_confidence_ticks = self.dir_confidence_ticks.saturating_add(ticks);
+            self.same_dir_streak = self.same_dir_streak.saturating_add(ticks);
+            if reset_cumulative || self.same_dir_streak >= 2 {
+                self.cumulative_opposite_ticks = 0;
+            } else {
+                self.cumulative_opposite_ticks = self.cumulative_opposite_ticks.saturating_sub(1);
+            }
         } else {
             self.last_accepted_dir = direction;
             self.dir_confidence_ticks = ticks;
+            self.same_dir_streak = ticks;
+            self.cumulative_opposite_ticks = 0;
         }
-        self.cumulative_opposite_ticks = 0;
         self.last_accepted_at = now;
     }
 
@@ -488,8 +509,9 @@ impl ScrollFilter {
                 self.injections.push_back(item.delta);
                 self.update_history_outcome(item.history_seq, "RELEASED: reversal after pause", false);
             }
-            self.accept_direction(new_dir, new_at, count);
+            self.accept_direction(new_dir, new_at, count, true);
             self.swipe_ticks = count;
+            self.swipe_real_ticks = count;
             self.swipe_had_glitch = false;
             self.clear_pending();
         } else {
@@ -502,10 +524,12 @@ impl ScrollFilter {
         for item in items {
             if self.forward_convert_mode && self.last_accepted_dir != 0 {
                 if !item.instant_converted {
-                    self.injections
-                        .push_back(self.last_accepted_dir * item.delta.abs());
-                    self.total_converted += 1;
-                    self.swipe_ticks += 1;
+                    if confirmed_by_return || self.cumulative_opposite_ticks < 3 {
+                        self.injections
+                            .push_back(self.last_accepted_dir * item.delta.abs());
+                        self.total_converted += 1;
+                        self.swipe_ticks += 1;
+                    }
                 }
                 self.swipe_had_glitch = true;
                 let text = if confirmed_by_return {
@@ -626,7 +650,7 @@ mod tests {
     }
 
     #[test]
-    fn triple_tick_glitch_burst_is_caught_and_flipped() {
+    fn triple_tick_glitch_burst_is_caught_without_reversing() {
         let mut f = ScrollFilter::new(false, 1200, true);
         seed_confident_swipe(&mut f, 120, 100);
         // Reproduces real 3-tick wrong-way burst at t=16986..17013ms
@@ -635,8 +659,9 @@ mod tests {
         assert!(f.process_wheel(-120, 363));
         assert!(f.process_wheel(-120, 377));
         assert!(f.drain_injections().is_empty());
+        // Unconfirmed 3-tick opposite burst expires safely without pushing backwards or reversing
         f.resolve_expired(450);
-        assert_eq!(f.drain_injections(), vec![120, 120]);
+        assert!(f.drain_injections().is_empty());
         // Still locked UP — next UP tick passes cleanly without flipping
         assert!(!f.process_wheel(120, 600));
     }
@@ -676,6 +701,45 @@ mod tests {
         // 110ms after last tick: swipe finished short (3 < 6) -> top up +3 notches
         f.resolve_expired(1110);
         assert_eq!(f.drain_injections(), vec![-120, -120, -120]);
+    }
+
+    #[test]
+    fn swipe_fill_never_amplifies_pure_opposite_reversal_attempt() {
+        let mut f = ScrollFilter::new(false, 1200, true);
+        f.swipe_fill_mode = true;
+        seed_confident_swipe(&mut f, 120, 100);
+        // User tries to scroll DOWN (pure opposite swipe, 3 ticks, zero UP ticks)
+        assert!(f.process_wheel(-120, 400));
+        let _ = f.drain_injections();
+        assert!(f.process_wheel(-120, 420));
+        assert!(f.process_wheel(-120, 440));
+        // Must NOT fire +3 UP top-up notches or convert ticks 2..3 into UP once cum_opp >= 3
+        f.resolve_expired(700);
+        assert!(f.drain_injections().is_empty());
+        // Next short DOWN swipe (3 more ticks) must NOT push UP once and breaks lock to DOWN!
+        assert!(f.process_wheel(-120, 850));
+        assert!(f.drain_injections().is_empty());
+        assert!(f.process_wheel(-120, 870));
+        assert!(!f.process_wheel(-120, 890));
+    }
+
+    #[test]
+    fn single_stray_glitch_does_not_wipe_reversal_progress() {
+        let mut f = ScrollFilter::new(false, 1200, true);
+        seed_confident_swipe(&mut f, 120, 100);
+        // 3 DOWN ticks trying to reverse
+        assert!(f.process_wheel(-120, 300));
+        assert!(f.process_wheel(-120, 320));
+        assert!(f.process_wheel(-120, 340));
+        f.resolve_expired(420);
+        let _ = f.drain_injections();
+        // 1 stray UP glitch must only decrement cum_opp by 1 (not reset to 0)
+        assert!(!f.process_wheel(120, 500));
+        // Next 4 DOWN ticks (3 + 1? -> 2 + 4 = 6) break lock cleanly
+        assert!(f.process_wheel(-120, 650));
+        assert!(f.process_wheel(-120, 670));
+        assert!(f.process_wheel(-120, 690));
+        assert!(!f.process_wheel(-120, 710));
     }
 
     #[test]

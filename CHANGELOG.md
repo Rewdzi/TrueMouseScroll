@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.6 - 2026-12-18
+
+- Fixed a bug where `Fill skipped notches on glitched swipes` could push backwards on a short opposite-direction swipe trying to reverse.
+- Stopped converting opposite ticks backwards once 3 opposite ticks accumulate, and prevented a single stray tick from wiping reversal progress.
+
 ## 2.0.5 - 2026-12-18
 
 - Added a manual `Check for updates...` option to the taskbar menu (stays 100% offline unless clicked).
