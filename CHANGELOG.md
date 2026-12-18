@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.1.14 - 2026-12-19
+
+- **Eliminated multi-swipe direction lockups when reversing quickly**:
+  - Restored unconditional 5-tick reversals at any rapid cadence (`RAPID_CADENCE_REVERSAL_TICKS = 5`, removing the `< 290 ms` 6-tick threshold that blocked fast 5-tick direction switches).
+  - Lowered the 4-tick fast-reversal threshold from `350 ms` to `320 ms` (`FAST_4_REVERSAL_MIN_GAP_MS = 320 ms`), catching fast `324–349 ms` 4-tick switches on the first swipe without splitting across `~48 ms` inter-tick gaps.
+  - Preserved and restored cumulative multi-swipe reversal counts whenever a split opposite swipe reaches `3+` ticks (`swipe_rolled_back_cum`), preventing back-to-back opposite swipes from ever getting stuck in the previous direction.
+- **Eliminated 1-tick backward nudges on `280–299 ms` direction switches**:
+  - Narrowed `0 ms` instant forward conversion to `< 280 ms` (`INSTANT_RAPID_MAX_GAP_MS = 280 ms`), cutting wrong ticks on the latest real-website benchmark by two-thirds (`42` down to `14`, `98.88%`) and reaching `99.21%` across all 13 real recordings (`0` wrong-direction top-ups, faster `86 ms` p90 switch response).
+
 ## 2.1.13 - 2026-12-19
 
 - **Higher intended-direction accuracy (`99.33%` across all 12 real datasets, `0` wrong-direction top-ups)**:
