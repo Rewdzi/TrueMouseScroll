@@ -123,16 +123,6 @@ pub(crate) fn wide(s: &str) -> Vec<u16> {
     OsStr::new(s).encode_wide().chain(Some(0)).collect()
 }
 
-pub(crate) fn filter_counters() -> (u64, u64) {
-    STATE
-        .get()
-        .map(|s| {
-            let f = s.filter.lock().unwrap();
-            (f.total_converted, f.total_distance_topups)
-        })
-        .unwrap_or((0, 0))
-}
-
 fn elapsed_ms() -> i64 {
     STATE
         .get()
@@ -147,7 +137,7 @@ fn exe_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-fn settings_path(name: &str) -> PathBuf {
+pub(crate) fn settings_path(name: &str) -> PathBuf {
     exe_dir().join(name)
 }
 
@@ -312,27 +302,32 @@ unsafe extern "system" fn mouse_hook_proc(code: i32, wparam: WPARAM, lparam: LPA
     if code >= 0 {
         let now = elapsed_ms();
         LAST_HOOK_ACTIVITY_MS.store(now, Ordering::Relaxed);
-        if wparam as u32 == WM_MOUSEWHEEL && ENABLED.load(Ordering::Relaxed) {
+        if wparam as u32 == WM_MOUSEWHEEL {
             let info = &*(lparam as *const MSLLHOOKSTRUCT);
-            if (info.flags & LLMHF_INJECTED) != 0 && info.dwExtraInfo == INJECTED_SIGNATURE {
-                return CallNextHookEx(null_mut(), code, wparam, lparam);
-            }
             let delta = ((info.mouseData >> 16) as u16) as i16 as i32;
             if delta != 0 {
-                if let Some(state) = STATE.get() {
-                    let (blocked, has_work, has_immediate) = {
-                        let mut f = state.filter.lock().unwrap();
-                        let b = f.process_wheel(delta, now);
-                        (b, f.has_pending_work(), f.has_immediate_injections())
-                    };
-                    if has_work {
-                        if !blocked && has_immediate {
-                            INJECT_LEAD_GAP.store(true, Ordering::Release);
+                tester::record_hook_wheel(delta, info.flags, info.dwExtraInfo as u64, info.time);
+            }
+            if ENABLED.load(Ordering::Relaxed) {
+                if (info.flags & LLMHF_INJECTED) != 0 && info.dwExtraInfo == INJECTED_SIGNATURE {
+                    return CallNextHookEx(null_mut(), code, wparam, lparam);
+                }
+                if delta != 0 {
+                    if let Some(state) = STATE.get() {
+                        let (blocked, has_work, has_immediate) = {
+                            let mut f = state.filter.lock().unwrap();
+                            let b = f.process_wheel(delta, now);
+                            (b, f.has_pending_work(), f.has_immediate_injections())
+                        };
+                        if has_work {
+                            if !blocked && has_immediate {
+                                INJECT_LEAD_GAP.store(true, Ordering::Release);
+                            }
+                            state.wake.notify_one();
                         }
-                        state.wake.notify_one();
-                    }
-                    if blocked {
-                        return 1;
+                        if blocked {
+                            return 1;
+                        }
                     }
                 }
             }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.1.10 - 2026-12-19
+
+- Restored the full Visual Scroll Diagnostic Page inside the taskbar **Visual scroll tester** window: exact 6 flat buttons (`UP (F1)`, `DOWN (F2)`, `Flag (F3)`, `Restart`, `Cancel / Discard`, `Start Recording` / `Stop & Save`) with full `RAW` / `INJ` / `PAGE_SCROLL` CSV recording saved to `scroll-diagnostic.csv` on `Stop & Save`.
+
 ## 2.1.9 - 2026-12-19
 
 - Replaced classic Win32 gray buttons in the **Visual scroll tester** with custom rounded dark-mode buttons (`UP (F1)`, `DOWN (F2)`, `Reset`, `Close` — removed the redundant `Any (Esc)` button) with emerald/sky active states, hover feedback, hand cursor, and ClearType typography.
