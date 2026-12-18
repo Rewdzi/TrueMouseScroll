@@ -20,9 +20,9 @@ Fixes erratic scroll wheels caused by worn rotary encoders (common on Logitech, 
 - [**Installer (`TrueMouseScrollSetup.exe`)**](https://github.com/Rewdzi/TrueMouseScroll/releases/latest/download/TrueMouseScrollSetup.exe) — starts with Windows and includes an uninstaller.
 - [**Portable ZIP (`TrueMouseScroll-portable.zip`)**](https://github.com/Rewdzi/TrueMouseScroll/releases/latest/download/TrueMouseScroll-portable.zip) — extract and run `TrueMouseScroll.exe`.
 
-*(Windows SmartScreen may warn because releases are unsigned. Native Rust, ~2 MB RAM. To build from source, install Rust, open PowerShell in the project folder, and run `powershell -ExecutionPolicy Bypass -File build.ps1`.)*
+*Windows SmartScreen may warn because releases are unsigned.*
 
 ## Usage
 
-- **Click the taskbar icon** (left or right click) to pause/resume for games, change the reverse wait time (`0.5`–`1.5` sec), or view the live scroll log.
-- **Admin apps:** Windows blocks non-admin tools from affecting admin windows. Right-click `TrueMouseScroll.exe`, open **Properties**, **Compatibility**, and check **Run this program as an administrator** if needed.
+- **Click the taskbar icon** to pause or resume anytime (for example, while gaming).
+- **Admin apps:** Won't work inside apps running as Administrator unless you also run this as admin (right-click `TrueMouseScroll.exe`, **Properties**, **Compatibility**, check **Run this program as an administrator**).
