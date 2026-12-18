@@ -29,6 +29,7 @@ pub const CONFIDENCE_TICKS: usize = 3;
 pub const HOLD_CONFIRM_MS: i64 = 115;
 pub const POST_PAUSE_GUARD_MS: i64 = 125;
 pub const PROBE_GUARD_MS: i64 = 115;
+pub const PROBE_SECOND_TICK_MAX_GAP_MS: i64 = 75;
 pub const PROBE_TRIGGER_GAP_MS: i64 = 420;
 pub const RWW_SWITCH_MIN_GAP_MS: i64 = 350;
 pub const SWIPE_GAP_MS: i64 = 150;
@@ -367,7 +368,7 @@ impl ScrollFilter {
             if direction == probe_dir {
                 if self.pending.is_empty()
                     && self.probe_items.len() == 1
-                    && now - last_probe_at < RECOVERY_MIN_GAP_MS
+                    && now - last_probe_at < PROBE_SECOND_TICK_MAX_GAP_MS
                 {
                     self.probe_items.push(ProbeItem {
                         history_seq: seq,
@@ -1076,6 +1077,11 @@ impl ScrollFilter {
         if converted_any {
             self.swipe_had_glitch = true;
         }
+        // Short 1-2 tick glitches during rapid continuous scrolling (< 350 ms) must not accumulate reversal debt
+        if !confirmed_by_return && item_count <= 2 && first_gap < FAST_4_REVERSAL_MIN_GAP_MS {
+            self.cumulative_opposite_ticks =
+                self.cumulative_opposite_ticks.saturating_sub(item_count);
+        }
         let expiry_time = self.pending_at + HOLD_CONFIRM_MS;
         self.clear_pending();
         if !confirmed_by_return && converted_any {
@@ -1369,18 +1375,18 @@ mod tests {
     fn multi_swipe_5_crisp_opposite_ticks_break_lock_on_expiry() {
         let mut f = ScrollFilter::new(false, 1200, true);
         seed_confident_swipe(&mut f, -120, 100);
-        // Swipe 1: 2 UP ticks at 250ms gap
-        assert!(f.process_wheel(120, 350));
-        assert!(f.process_wheel(120, 365));
-        f.resolve_expired(510);
+        // Swipe 1: 2 UP ticks after >= 350ms reversal pause
+        assert!(f.process_wheel(120, 460));
+        assert!(f.process_wheel(120, 475));
+        f.resolve_expired(620);
         let _ = f.drain_injections();
         // Swipe 2: 3 crisp UP ticks -> total 5 crisp ticks break lock on expiry without flipping back
-        assert!(f.process_wheel(120, 660));
-        assert!(f.process_wheel(120, 675));
-        assert!(f.process_wheel(120, 690));
-        f.resolve_expired(820);
+        assert!(f.process_wheel(120, 770));
+        assert!(f.process_wheel(120, 785));
+        assert!(f.process_wheel(120, 800));
+        f.resolve_expired(930);
         assert_eq!(f.drain_injections(), vec![120, 120, 120]);
-        assert!(!f.process_wheel(120, 950));
+        assert!(!f.process_wheel(120, 1060));
     }
 
     #[test]
@@ -1701,5 +1707,42 @@ mod tests {
         assert_eq!(f.drain_injections(), vec![-120, -120, -120]);
         assert_eq!(f.total_distance_topups, 3);
         assert_eq!(f.next_hold_wait_ms(t3 + 420), None);
+    }
+
+    #[test]
+    fn rapid_1_and_2_tick_glitches_do_not_accumulate_into_false_flip() {
+        let mut f = ScrollFilter::new(false, 1200, true);
+        f.consistent_distance_mode = false;
+        // Reproduces S7->S8(1W)->S9(2W)->S10(4W)->S11(4R) in v217_visual_diag: must stay locked UP
+        let t = seed_clean_swipe(&mut f, 120, 1000, 4);
+        // S8: 1 wrong DOWN tick at 262ms
+        assert!(f.process_wheel(-120, t + 262));
+        f.resolve_expired(t + 400);
+        assert_eq!(f.drain_injections(), vec![120]);
+        // S9: 2 wrong DOWN ticks at 342ms
+        assert!(f.process_wheel(-120, t + 604));
+        assert!(f.process_wheel(-120, t + 635));
+        f.resolve_expired(t + 770);
+        assert_eq!(f.drain_injections(), vec![120, 120]);
+        // S10: 4 wrong DOWN ticks at 324ms (< 350ms) must stay locked UP instead of falsely flipping DOWN
+        assert!(f.process_wheel(-120, t + 959));
+        assert!(f.process_wheel(-120, t + 983));
+        assert!(f.process_wheel(-120, t + 985));
+        assert!(f.process_wheel(-120, t + 1008));
+        assert_eq!(f.total_sustained_reversals, 0);
+        f.resolve_expired(t + 1140);
+        assert_eq!(f.drain_injections(), vec![120, 120, 120, 120]);
+        // S11: real UP ticks pass through cleanly
+        assert!(!f.process_wheel(120, t + 1308));
+    }
+
+    #[test]
+    fn startup_70ms_wwr_2tick_probe_flips_both_initial_glitches() {
+        let mut f = ScrollFilter::new(false, 1200, true);
+        // Reproduces S1 in v217_visual_diag: DN -> 70ms -> DN -> 67ms -> UP
+        assert!(f.process_wheel(-120, 2052));
+        assert!(f.process_wheel(-120, 2122));
+        assert!(!f.process_wheel(120, 2189));
+        assert_eq!(f.drain_injections(), vec![120, 120]);
     }
 }

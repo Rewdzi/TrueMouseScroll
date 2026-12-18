@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 
 mod filter;
+mod tester;
 
 use filter::{ScrollFilter, DEFAULT_LOCK_MS};
 use std::ffi::OsStr;
@@ -84,6 +85,7 @@ const CMD_LOCK_1200: u32 = 1013;
 const CMD_LOCK_1500: u32 = 1014;
 const CMD_SHOW_LOG: u32 = 1020;
 const CMD_RESET_LOG: u32 = 1021;
+const CMD_SCROLL_TESTER: u32 = 1022;
 const CMD_CHECK_UPDATES: u32 = 1030;
 const CMD_EXIT: u32 = 1099;
 const RELEASES_URL: &str = "https://github.com/Rewdzi/TrueMouseScroll/releases/latest";
@@ -117,8 +119,18 @@ static LOG_EDIT_HANDLE: AtomicI64 = AtomicI64::new(0);
 static LOG_MONO_FONT: AtomicI64 = AtomicI64::new(0);
 static LAST_CURSOR: Mutex<Option<(i32, i32)>> = Mutex::new(None);
 
-fn wide(s: &str) -> Vec<u16> {
+pub(crate) fn wide(s: &str) -> Vec<u16> {
     OsStr::new(s).encode_wide().chain(Some(0)).collect()
+}
+
+pub(crate) fn filter_counters() -> (u64, u64) {
+    STATE
+        .get()
+        .map(|s| {
+            let f = s.filter.lock().unwrap();
+            (f.total_converted, f.total_distance_topups)
+        })
+        .unwrap_or((0, 0))
 }
 
 fn elapsed_ms() -> i64 {
@@ -517,6 +529,7 @@ fn show_tray_menu(hwnd: HWND) {
         AppendMenuW(menu, MF_POPUP, sub as usize, sub_label.as_ptr());
 
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
+        add_item(menu, CMD_SCROLL_TESTER, "Visual scroll tester", tester::is_open());
         add_item(menu, CMD_SHOW_LOG, "Show live scroll log", false);
         add_item(menu, CMD_RESET_LOG, "Reset scroll log", false);
         add_item(menu, CMD_CHECK_UPDATES, "Check for updates...", false);
@@ -596,6 +609,9 @@ fn handle_menu_command(hwnd: HWND, cmd: u32) {
             write_setting("lock-ms.txt", &ms.to_string());
             write_setting("mode.txt", "manual");
             add_or_update_tray(hwnd, false);
+        }
+        CMD_SCROLL_TESTER => {
+            tester::toggle(TRAY_ICON_HANDLE.load(Ordering::Relaxed) as HICON);
         }
         CMD_SHOW_LOG => show_log_window(),
         CMD_RESET_LOG => {
@@ -909,10 +925,14 @@ fn run_ui_loop() {
 
         let mut msg: MSG = zeroed();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+            if tester::handle_hotkey(msg.hwnd, msg.message, msg.wParam) {
+                continue;
+            }
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
 
+        tester::destroy();
         let log_win = LOG_WINDOW_HANDLE.load(Ordering::Relaxed) as HWND;
         if !log_win.is_null() {
             DestroyWindow(log_win);

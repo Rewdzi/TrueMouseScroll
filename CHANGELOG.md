@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.1.8 - 2026-12-19
+
+- Added a built-in **Visual scroll tester** window toggled directly from the taskbar menu (checked when open, unchecked when closed), featuring a 166-item scrollable list with live direction indicator, `UP (F1)` / `DOWN (F2)` wrong-way flash, and live glitch-fix / top-up counters.
+- Stopped rapid `< 350 ms` 1–2 tick glitches from accumulating multi-swipe reversal debt onto later swipes, eliminating back-to-back false flips during noisy continuous scrolling (`99.51%` on the latest 1,127-tick diagnostic trace, zero regressions across all recordings).
+- Widened the 2-tick startup/post-pause swipe-start probe window from `65 ms` to `75 ms` (`PROBE_SECOND_TICK_MAX_GAP_MS = 75`) to catch slower `W -> W -> R` startup glitches.
+
 ## 2.1.7 - 2026-12-19
 
 - Raised the continuous-scrolling 4-tick glitch guard from `280 ms` to `350 ms` (`FAST_4_REVERSAL_MIN_GAP_MS = 350`), preventing 4-tick mid-scroll encoder bursts from falsely flipping direction during steady `~300–350 ms` swiping while keeping instant 5-tick reversals at any speed and 4-tick reversals at `>= 350 ms`.
