@@ -76,6 +76,7 @@ const CF_UNICODETEXT: u32 = 13;
 const CMD_ENABLED: u32 = 1001;
 const CMD_AUTOFIX: u32 = 1002;
 const CMD_ADAPTIVE: u32 = 1003;
+const CMD_CONSISTENT_DIST: u32 = 1004;
 const CMD_LOCK_500: u32 = 1010;
 const CMD_LOCK_800: u32 = 1011;
 const CMD_LOCK_1000: u32 = 1012;
@@ -158,6 +159,12 @@ fn read_forward_convert() -> bool {
         .unwrap_or(true)
 }
 
+fn read_consistent_distance() -> bool {
+    fs::read_to_string(settings_path("consistent-distance.txt"))
+        .map(|s| !s.trim().eq_ignore_ascii_case("off"))
+        .unwrap_or(true)
+}
+
 fn write_setting(name: &str, value: &str) {
     let _ = fs::write(settings_path(name), value);
 }
@@ -183,9 +190,13 @@ fn main() {
     let manual_lock = read_manual_lock_ms();
     let adaptive = read_adaptive_mode();
     let forward_convert = read_forward_convert();
+    let consistent_distance = read_consistent_distance();
+
+    let mut filter = ScrollFilter::new(adaptive, manual_lock, forward_convert);
+    filter.consistent_distance_mode = consistent_distance;
 
     let _ = STATE.set(SharedState {
-        filter: Mutex::new(ScrollFilter::new(adaptive, manual_lock, forward_convert)),
+        filter: Mutex::new(filter),
         wake: Condvar::new(),
         start: Instant::now(),
     });
@@ -297,13 +308,13 @@ unsafe extern "system" fn mouse_hook_proc(code: i32, wparam: WPARAM, lparam: LPA
             let delta = ((info.mouseData >> 16) as u16) as i16 as i32;
             if delta != 0 {
                 if let Some(state) = STATE.get() {
-                    let (blocked, has_work) = {
+                    let (blocked, has_work, has_immediate) = {
                         let mut f = state.filter.lock().unwrap();
                         let b = f.process_wheel(delta, now);
-                        (b, f.has_pending_work())
+                        (b, f.has_pending_work(), f.has_immediate_injections())
                     };
                     if has_work {
-                        if !blocked {
+                        if !blocked && has_immediate {
                             INJECT_LEAD_GAP.store(true, Ordering::Release);
                         }
                         state.wake.notify_one();
@@ -466,9 +477,14 @@ fn remove_tray(hwnd: HWND) {
 
 fn show_tray_menu(hwnd: HWND) {
     let state = STATE.get().unwrap();
-    let (adaptive, forward_convert, manual_lock) = {
+    let (adaptive, forward_convert, consistent_distance, manual_lock) = {
         let f = state.filter.lock().unwrap();
-        (f.adaptive_mode, f.forward_convert_mode, f.manual_lock_ms)
+        (
+            f.adaptive_mode,
+            f.forward_convert_mode,
+            f.consistent_distance_mode,
+            f.manual_lock_ms,
+        )
     };
     let is_enabled = ENABLED.load(Ordering::Relaxed);
 
@@ -484,6 +500,7 @@ fn show_tray_menu(hwnd: HWND) {
 
         add_item(menu, CMD_ENABLED, "Enabled (uncheck for games)", is_enabled);
         add_item(menu, CMD_AUTOFIX, "Auto-fix wrong ticks (keep scrolling)", forward_convert);
+        add_item(menu, CMD_CONSISTENT_DIST, "Keep scroll distance consistent", consistent_distance);
         add_item(menu, CMD_ADAPTIVE, "Auto-adjust wait time", adaptive);
 
         let presets = [
@@ -542,6 +559,15 @@ fn handle_menu_command(hwnd: HWND, cmd: u32) {
             f.reset_direction_state();
             drop(f);
             write_setting("smooth.txt", if on { "on" } else { "off" });
+            add_or_update_tray(hwnd, false);
+        }
+        CMD_CONSISTENT_DIST => {
+            let mut f = state.filter.lock().unwrap();
+            f.consistent_distance_mode = !f.consistent_distance_mode;
+            let on = f.consistent_distance_mode;
+            f.reset_direction_state();
+            drop(f);
+            write_setting("consistent-distance.txt", if on { "on" } else { "off" });
             add_or_update_tray(hwnd, false);
         }
         CMD_ADAPTIVE => {

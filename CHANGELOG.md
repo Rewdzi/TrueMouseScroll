@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.1.6 - 2026-12-19
+
+- Added **Keep scroll distance consistent** (enabled by default, toggleable in the taskbar menu): tracks the rolling median of the last 3 clean same-direction swipes (capped at 6 ticks) and smoothly paces extra ticks (14 ms apart) on short glitched swipes during continuous scrolling (`< 420 ms` gap), automatically skipping small 1–3 tick nudges, post-pause swipes, and cancelling immediately on any new scroll input.
+- Required 5 opposite ticks to flip direction during rapid continuous scrolling (`< 280 ms` gap) while keeping 4-tick reversals at `>= 280 ms`, eliminating mid-scroll 4-tick glitch bursts without slowing intentional direction switches.
+
 ## 2.1.5 - 2026-12-18
 
 - Restored unconditional 4-notch rapid reversals (`SUSTAINED_REVERSAL_TICKS = 4`) at any gap and tick cadence, eliminating false backward flips during fast 4-notch direction changes while keeping 3-notch glitch filtering, 2-tick `>= 420 ms` `WWR` phase-recovery probing, and `3 ms` replay burst spacing.
