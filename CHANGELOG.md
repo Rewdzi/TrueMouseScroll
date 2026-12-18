@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.1.5 - 2026-12-18
+
+- Restored unconditional 4-notch rapid reversals (`SUSTAINED_REVERSAL_TICKS = 4`) at any gap and tick cadence, eliminating false backward flips during fast 4-notch direction changes while keeping 3-notch glitch filtering, 2-tick `>= 420 ms` `WWR` phase-recovery probing, and `3 ms` replay burst spacing.
+
 ## 2.1.4 - 2026-12-18
 
 - Spaced multi-tick `SendInput` replay bursts by `3 ms` (and after passing raw ticks) so Windows delivers every replayed `WM_MOUSEWHEEL` notch cleanly without dropping sub-millisecond overlapping events.

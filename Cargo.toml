@@ -1,6 +1,6 @@
 [package]
 name = "true-mouse-scroll"
-version = "2.1.4"
+version = "2.1.5"
 edition = "2021"
 description = "Stops a worn mouse wheel from randomly scrolling the wrong way."
 license = "MIT"

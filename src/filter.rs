@@ -6,10 +6,7 @@ pub const DEFAULT_LOCK_MS: i32 = 1200;
 pub const MIN_ADAPTIVE_MS: i32 = 60;
 pub const MAX_ADAPTIVE_MS: i32 = 300;
 pub const SUSTAINED_REVERSAL_GAP_MS: i64 = 180;
-pub const SUSTAINED_REVERSAL_TICKS: usize = 5;
-pub const STUTTER_5_MIN_GAP_MS: i64 = 350;
-pub const STUTTER_5_MAX_GAP_MS: i64 = 50;
-pub const CRISP_4_REVERSAL_MIN_GAP_MS: i64 = 350;
+pub const SUSTAINED_REVERSAL_TICKS: usize = 4;
 pub const CRISP_3_EXPIRY_MIN_GAP_MS: i64 = 400;
 pub const CRISP_TICK_MAX_GAP_MS: i64 = 40;
 pub const SWITCH_REVERSAL_TICKS: usize = 3;
@@ -518,23 +515,15 @@ impl ScrollFilter {
                     POST_PAUSE_REVERSAL_TICKS
                 } else if self.pending_first_gap_ms >= SWITCH_ZONE_MS {
                     SWITCH_REVERSAL_TICKS
-                } else if self.pending_first_gap_ms < STUTTER_5_MIN_GAP_MS
-                    && self.pending_max_gap_ms > STUTTER_5_MAX_GAP_MS
-                {
-                    SUSTAINED_REVERSAL_TICKS + 1
                 } else {
                     SUSTAINED_REVERSAL_TICKS
                 };
                 let new_count = self.pending.len() + 1;
-                let crisp_4_reversal = !self.pending_after_pause
-                    && new_count >= 4
-                    && self.pending_first_gap_ms >= CRISP_4_REVERSAL_MIN_GAP_MS
-                    && self.pending_max_gap_ms <= CRISP_TICK_MAX_GAP_MS;
                 let break_by_cumulative = !self.pending_after_pause
                     && new_count >= CUMULATIVE_INLINE_MIN_TICKS
                     && self.cumulative_opposite_ticks >= CUMULATIVE_REVERSAL_TICKS;
 
-                if new_count >= required_ticks || crisp_4_reversal || break_by_cumulative {
+                if new_count >= required_ticks || break_by_cumulative {
                     self.injections.clear();
                     let held_items: Vec<PendingItem> = self.pending.drain(..).collect();
                     let held_len = held_items.len();
@@ -546,8 +535,6 @@ impl ScrollFilter {
                     self.clear_pending();
                     ev.outcome = if was_after_pause {
                         "accepted: reversal after pause".to_string()
-                    } else if crisp_4_reversal && new_count < required_ticks {
-                        "accepted: crisp 4-tick reversal".to_string()
                     } else if break_by_cumulative && new_count < required_ticks {
                         "accepted: multi-swipe reversal".to_string()
                     } else {
@@ -1008,15 +995,16 @@ mod tests {
     }
 
     #[test]
-    fn crisp_4_tick_sudden_reversal_replays_lead_in() {
+    fn rapid_4_tick_sudden_reversal_switches_at_any_gap_and_speed() {
         let mut f = ScrollFilter::new(false, 1200, true);
         seed_confident_swipe(&mut f, -120, 100);
-        // Crisp 4-notch opposite reversal after >= 350 ms flips immediately without pushing backwards
-        assert!(f.process_wheel(120, 460));
+        // Reproduces fast 4-notch reversals (S61, S75, S109, S120, S182 in v214_visual_diag):
+        // 291ms gap and 55ms inter-tick gap must still reverse cleanly on the 4th tick
+        assert!(f.process_wheel(120, 391));
         assert!(f.drain_injections().is_empty());
-        assert!(f.process_wheel(120, 475));
-        assert!(f.process_wheel(120, 490));
-        assert!(!f.process_wheel(120, 505));
+        assert!(f.process_wheel(120, 404));
+        assert!(f.process_wheel(120, 412));
+        assert!(!f.process_wheel(120, 467));
         assert_eq!(f.total_sustained_reversals, 1);
         assert_eq!(f.drain_injections(), vec![120, 120, 120]);
     }
@@ -1033,45 +1021,6 @@ mod tests {
         f.resolve_expired(670);
         assert_eq!(f.drain_injections(), vec![120, 120, 120]);
         assert!(!f.process_wheel(120, 800));
-    }
-
-    #[test]
-    fn stuttering_4_tick_glitch_at_595ms_converts_forward() {
-        let mut f = ScrollFilter::new(false, 1200, true);
-        seed_confident_swipe(&mut f, 120, 100);
-        // Reproduces S113 in master dataset: 595ms gap, 4 DN ticks with 57ms trailing stutter
-        assert!(f.process_wheel(-120, 695));
-        assert!(f.process_wheel(-120, 714));
-        assert!(f.process_wheel(-120, 737));
-        assert!(f.process_wheel(-120, 794));
-        f.resolve_expired(920);
-        assert_eq!(f.drain_injections(), vec![120, 120, 120, 120]);
-        assert!(!f.process_wheel(120, 1100));
-    }
-
-    #[test]
-    fn mid_scroll_4_tick_glitch_at_303ms_converts_forward() {
-        let mut f = ScrollFilter::new(false, 1200, true);
-        seed_confident_swipe(&mut f, 120, 100);
-        // Reproduces S150 in master dataset: 303ms gap, 4 fast DN glitches
-        assert!(f.process_wheel(-120, 403));
-        assert!(f.process_wheel(-120, 413));
-        assert!(f.process_wheel(-120, 436));
-        assert!(f.process_wheel(-120, 458));
-        f.resolve_expired(580);
-        assert_eq!(f.drain_injections(), vec![120, 120, 120, 120]);
-    }
-
-    #[test]
-    fn rapid_5_tick_reversal_switches_at_any_gap() {
-        let mut f = ScrollFilter::new(false, 1200, true);
-        seed_confident_swipe(&mut f, -120, 100);
-        assert!(f.process_wheel(120, 300));
-        assert!(f.process_wheel(120, 315));
-        assert!(f.process_wheel(120, 330));
-        assert!(f.process_wheel(120, 345));
-        assert!(!f.process_wheel(120, 360));
-        assert_eq!(f.drain_injections(), vec![120, 120, 120, 120]);
     }
 
     #[test]
@@ -1272,40 +1221,26 @@ mod tests {
     }
 
     #[test]
-    fn stuttering_5_tick_mid_scroll_glitch_at_321ms_converts_forward() {
-        let mut f = ScrollFilter::new(false, 1200, true);
-        seed_confident_swipe(&mut f, -120, 100);
-        // Reproduces S38 in visual diag: 321ms gap, 5 UP ticks with 55ms stutter
-        assert!(f.process_wheel(120, 421));
-        assert!(f.process_wheel(120, 460));
-        assert!(f.process_wheel(120, 479));
-        assert!(f.process_wheel(120, 534));
-        assert!(f.process_wheel(120, 539));
-        f.resolve_expired(670);
-        assert_eq!(f.drain_injections(), vec![-120, -120, -120, -120, -120]);
-    }
-
-    #[test]
     fn in_flight_return_tick_resets_cumulative_debt() {
         let mut f = ScrollFilter::new(false, 1200, true);
         seed_confident_swipe(&mut f, 120, 100);
-        // Swipe 1: 4 stuttering DN glitches (595ms) -> caught, cum=4
-        assert!(f.process_wheel(-120, 695));
-        assert!(f.process_wheel(-120, 714));
-        assert!(f.process_wheel(-120, 737));
-        assert!(f.process_wheel(-120, 794));
-        f.resolve_expired(920);
+        // Swipe 1: 3 DN glitches at 300ms -> caught, cum=3
+        assert!(f.process_wheel(-120, 400));
+        assert!(f.process_wheel(-120, 420));
+        assert!(f.process_wheel(-120, 440));
+        f.resolve_expired(580);
         let _ = f.drain_injections();
         // Swipe 2: DN, DN -> 89ms -> UP (return tick confirms UP and clears cumulative debt)
-        assert!(f.process_wheel(-120, 1185));
-        assert!(f.process_wheel(-120, 1207));
-        assert!(!f.process_wheel(120, 1296));
+        assert!(f.process_wheel(-120, 740));
+        assert!(f.process_wheel(-120, 762));
+        assert!(!f.process_wheel(120, 851));
         assert_eq!(f.drain_injections(), vec![120, 120]);
-        // Swipe 3: 2 DN glitches convert forward cleanly instead of triggering false multi-swipe flip
-        assert!(f.process_wheel(-120, 1603));
-        assert!(f.process_wheel(-120, 1624));
-        f.resolve_expired(1750);
-        assert_eq!(f.drain_injections(), vec![120, 120]);
+        // Swipe 3: 3 DN glitches convert forward cleanly instead of triggering false multi-swipe flip
+        assert!(f.process_wheel(-120, 1150));
+        assert!(f.process_wheel(-120, 1170));
+        assert!(f.process_wheel(-120, 1190));
+        f.resolve_expired(1330);
+        assert_eq!(f.drain_injections(), vec![120, 120, 120]);
     }
 
     #[test]
