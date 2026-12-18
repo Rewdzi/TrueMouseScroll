@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.1.7 - 2026-12-19
+
+- Raised the continuous-scrolling 4-tick glitch guard from `280 ms` to `350 ms` (`FAST_4_REVERSAL_MIN_GAP_MS = 350`), preventing 4-tick mid-scroll encoder bursts from falsely flipping direction during steady `~300–350 ms` swiping while keeping instant 5-tick reversals at any speed and 4-tick reversals at `>= 350 ms`.
+- Allowed **Keep scroll distance consistent** to arm immediately after a single clean `5+` tick swipe in a new direction (rather than waiting for 2 clean swipes), eliminating short glitched swipes right after a direction switch without risking wrong-direction top-ups.
+
 ## 2.1.6 - 2026-12-19
 
 - Added **Keep scroll distance consistent** (enabled by default, toggleable in the taskbar menu): tracks the rolling median of the last 3 clean same-direction swipes (capped at 6 ticks) and smoothly paces extra ticks (14 ms apart) on short glitched swipes during continuous scrolling (`< 420 ms` gap), automatically skipping small 1–3 tick nudges, post-pause swipes, and cancelling immediately on any new scroll input.
