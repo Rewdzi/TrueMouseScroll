@@ -9,11 +9,11 @@
 
 **Stops a worn mouse wheel from randomly scrolling the wrong way.**
 
-Fixes jumpy, bouncing, or erratic scroll wheels caused by worn rotary encoders (common on Logitech, Razer, and other mice). Flips wrong-direction jumps back into the way you are scrolling.
-
 <p align="center">
   <img src="assets/demo.gif" width="880" alt="Before and after comparison showing a worn mouse wheel jumping up on the left versus True Mouse Scroll keeping downward scrolling smooth on the right">
 </p>
+
+Fixes erratic scroll wheels caused by worn rotary encoders (common on Logitech, Razer, and other mice). Flips wrong-direction jumps back into the way you are scrolling.
 
 ## Download
 
