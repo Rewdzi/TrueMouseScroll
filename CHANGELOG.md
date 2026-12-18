@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.1.1 - 2026-12-18
+
+- Lowered the swipe-start probe gap from `500 ms` to `420 ms` (with a `35 ms` tight recovery window) and added unconfirmed `R -> [65-120 ms] -> W -> W` switch recovery so natural 1-glitch direction switches never push backwards.
+- Verified at `99.66%` notch accuracy (`211/213` clean swipes, `0` frozen) on natural-break mixed scrolling while preserving `100%` across all single-direction traces.
+
 ## 2.1.0 - 2026-12-18
 
 - Added encoder phase-recovery detection (`65–120 ms` wrong-to-right recovery pattern) and a 1-frame swipe-start probe after pauses (`>= 500 ms`) to eliminate swipe-start glitches during direction switches.

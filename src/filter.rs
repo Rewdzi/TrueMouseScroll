@@ -14,14 +14,15 @@ pub const CONFIDENCE_TICKS: usize = 3;
 pub const HOLD_CONFIRM_MS: i64 = 115;
 pub const POST_PAUSE_GUARD_MS: i64 = 125;
 pub const PROBE_GUARD_MS: i64 = 105;
-pub const PROBE_TRIGGER_GAP_MS: i64 = 500;
+pub const PROBE_TRIGGER_GAP_MS: i64 = 420;
+pub const RWW_SWITCH_MIN_GAP_MS: i64 = 350;
 pub const SWIPE_GAP_MS: i64 = 150;
 pub const RESET_ZONE_MS: i64 = 600;
 pub const SWITCH_ZONE_MS: i64 = 850;
 pub const RECOVERY_AFTER_PAUSE_MS: i64 = 1000;
 pub const RECOVERY_MIN_GAP_MS: i64 = 65;
 pub const RECOVERY_MAX_GAP_MS: i64 = 120;
-pub const TIGHT_SECOND_TICK_MS: i64 = 25;
+pub const TIGHT_SECOND_TICK_MS: i64 = 35;
 pub const HISTORY_CAPACITY: usize = 100;
 pub const BOUNCE_SAMPLE_CAPACITY: usize = 32;
 
@@ -661,6 +662,24 @@ impl ScrollFilter {
         if confirmed_by_return {
             self.cumulative_opposite_ticks =
                 self.cumulative_opposite_ticks.saturating_sub(item_count);
+        } else if self.forward_convert_mode
+            && self.swipe_real_ticks == 1
+            && item_count >= 2
+            && (RECOVERY_MIN_GAP_MS..=RECOVERY_MAX_GAP_MS).contains(&first_gap)
+            && self.swipe_start_gap_ms >= RWW_SWITCH_MIN_GAP_MS
+        {
+            // Unconfirmed R -> [65..120ms] -> W -> W... (1 leading old-dir glitch + recovery gap + >=2 new-dir ticks)
+            let new_dir = self.pending_dir;
+            let new_at = self.pending_at;
+            for item in items {
+                self.injections.push_back(item.delta);
+                self.update_history_outcome(item.history_seq, "RELEASED: RWW switch recovery", false);
+            }
+            self.total_sustained_reversals += 1;
+            self.accept_direction(new_dir, new_at, item_count, true);
+            self.swipe_real_ticks = item_count;
+            self.clear_pending();
+            return;
         }
         for item in items {
             if self.forward_convert_mode && self.last_accepted_dir != 0 {
@@ -860,6 +879,31 @@ mod tests {
         assert!(f.process_wheel(120, 1002));
         f.resolve_expired(1150);
         assert_eq!(f.drain_injections(), vec![-120, -120, -120]);
+    }
+
+    #[test]
+    fn rww_switch_recovery_reverses_without_pushing_backwards() {
+        let mut f = ScrollFilter::new(false, 1200, true);
+        seed_confident_swipe(&mut f, 120, 100);
+        // After >= 350ms gap (< 420ms probe trigger), 1 UP glitch -> 72ms -> 2 DOWN ticks
+        assert!(!f.process_wheel(120, 470));
+        assert!(f.process_wheel(-120, 542));
+        assert!(f.process_wheel(-120, 551));
+        f.resolve_expired(675);
+        // Must switch to DOWN instead of flipping both DOWN ticks backwards to UP
+        assert_eq!(f.drain_injections(), vec![-120, -120]);
+        assert!(!f.process_wheel(-120, 900));
+    }
+
+    #[test]
+    fn probe_switch_catches_434ms_rww_immediately() {
+        let mut f = ScrollFilter::new(false, 1200, true);
+        seed_confident_swipe(&mut f, 120, 100);
+        // Reproduces S59 in v210_diag: 434ms gap, UP -> 71ms -> DN -> 34ms -> DN
+        assert!(f.process_wheel(120, 534));
+        assert!(f.process_wheel(-120, 605));
+        assert!(!f.process_wheel(-120, 639));
+        assert_eq!(f.drain_injections(), vec![-120, -120]);
     }
 
     #[test]
