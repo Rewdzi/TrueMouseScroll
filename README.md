@@ -25,5 +25,5 @@ Fixes erratic scroll wheels caused by worn rotary encoders (common on Logitech, 
 
 ## Usage
 
-- **Click the taskbar icon** to pause or resume anytime (for example, while gaming).
+- **Click the taskbar icon** to pause or resume anytime (for example, while gaming) or view the live scroll log.
 - **Admin apps:** Won't work inside apps running as Administrator unless you also run this as admin (right-click `TrueMouseScroll.exe`, **Properties**, **Compatibility**, check **Run this program as an administrator**).
