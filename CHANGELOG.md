@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.1.12 - 2026-12-19
+
+- Eliminated backward red-flash ticks on fast `310–346 ms` direction switches in browsers by narrowing rapid `0 ms` instant-convert to `< 300 ms` (`INSTANT_RAPID_MAX_GAP_MS = 300`).
+- Cut direction-switch and glitch-hold latency even further: `SWITCH_ZONE_MS = 450 ms` (3-tick fast reversals start at `>= 450 ms`), `PROBE_TRIGGER_GAP_MS = 380 ms`, `RAPID_HOLD_CONFIRM_MS = 45 ms`, `HOLD_CONFIRM_MS = 75 ms`, `TOPUP_IDLE_MS = 40 ms`, and `TOPUP_PACE_MS = 5 ms`.
+- Added immediate inline 3-tick `W -> [65–120 ms] -> R -> R -> R` switch reversal (`RWW_SWITCH_MIN_GAP_MS = 300 ms`), eliminating `~180 ms` stalls and backward flips on dirty fast direction switches.
+- Prevented consistent-distance top-ups from firing on ambiguous `1 old-dir -> [65–120 ms] -> 1 new-dir` recovery swipes, cutting wrong-direction web ticks nearly in half (`53` down to `27` across 429 swipes).
+
 ## 2.1.11 - 2026-12-19
 
 - Cut glitch correction latency by ~5x (`115 ms` median down to **`0 ms`** instant start, `22.7 ms` average across all 6 labeled benchmarks):
