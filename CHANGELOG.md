@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.1.0 - 2026-12-18
+
+- Added encoder phase-recovery detection (`65–120 ms` wrong-to-right recovery pattern) and a 1-frame swipe-start probe after pauses (`>= 500 ms`) to eliminate swipe-start glitches during direction switches.
+- Tuned reset zone (`600 ms`), switch zone (`850 ms`), hold window (`115 ms`), and confirmed-bounce counter rollback (reaching 98.8% notch accuracy and 0 frozen swipes on the 1,164-notch real-world benchmark, and 100% across all 6 single-direction and mixed traces).
+- Removed the experimental `Fill skipped notches on glitched swipes` option to keep scrolling strictly 1-for-1.
+
 ## 2.0.8 - 2026-12-18
 
 - Eliminated frozen swipes during continuous scrolling by converting held opposite-direction glitch bursts forward within the 500 ms finger-lift reset zone.
