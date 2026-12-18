@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.1.9 - 2026-12-19
+
+- Replaced classic Win32 gray buttons in the **Visual scroll tester** with custom rounded dark-mode buttons (`UP (F1)`, `DOWN (F2)`, `Reset`, `Close` — removed the redundant `Any (Esc)` button) with emerald/sky active states, hover feedback, hand cursor, and ClearType typography.
+
 ## 2.1.8 - 2026-12-19
 
 - Added a built-in **Visual scroll tester** window toggled directly from the taskbar menu (checked when open, unchecked when closed), featuring a 166-item scrollable list with live direction indicator, `UP (F1)` / `DOWN (F2)` wrong-way flash, and live glitch-fix / top-up counters.
