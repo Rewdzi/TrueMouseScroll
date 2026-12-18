@@ -6,10 +6,10 @@ pub const DEFAULT_LOCK_MS: i32 = 1200;
 pub const MIN_ADAPTIVE_MS: i32 = 60;
 pub const MAX_ADAPTIVE_MS: i32 = 300;
 pub const SUSTAINED_REVERSAL_GAP_MS: i64 = 180;
-pub const SUSTAINED_REVERSAL_TICKS: usize = 5;
+pub const SUSTAINED_REVERSAL_TICKS: usize = 4;
 pub const SWITCH_REVERSAL_TICKS: usize = 3;
 pub const POST_PAUSE_REVERSAL_TICKS: usize = 3;
-pub const CUMULATIVE_REVERSAL_TICKS: usize = 7;
+pub const CUMULATIVE_REVERSAL_TICKS: usize = 6;
 pub const CONFIDENCE_TICKS: usize = 3;
 pub const HOLD_CONFIRM_MS: i64 = 115;
 pub const POST_PAUSE_GUARD_MS: i64 = 125;
@@ -17,8 +17,8 @@ pub const PROBE_GUARD_MS: i64 = 105;
 pub const PROBE_TRIGGER_GAP_MS: i64 = 420;
 pub const RWW_SWITCH_MIN_GAP_MS: i64 = 350;
 pub const SWIPE_GAP_MS: i64 = 150;
-pub const RESET_ZONE_MS: i64 = 600;
-pub const SWITCH_ZONE_MS: i64 = 850;
+pub const RESET_ZONE_MS: i64 = 500;
+pub const SWITCH_ZONE_MS: i64 = 600;
 pub const RECOVERY_AFTER_PAUSE_MS: i64 = 1000;
 pub const RECOVERY_MIN_GAP_MS: i64 = 65;
 pub const RECOVERY_MAX_GAP_MS: i64 = 120;
@@ -810,31 +810,30 @@ mod tests {
     }
 
     #[test]
-    fn sustained_5_tick_reversal_replays_lead_in() {
+    fn sustained_4_tick_sudden_reversal_replays_lead_in() {
         let mut f = ScrollFilter::new(false, 1200, true);
         seed_confident_swipe(&mut f, -120, 100);
-        assert!(f.process_wheel(120, 400));
+        // Sudden 4-notch opposite reversal after 250 ms flips immediately without pushing backwards
+        assert!(f.process_wheel(120, 350));
         assert!(f.drain_injections().is_empty());
-        assert!(f.process_wheel(120, 420));
-        assert!(f.process_wheel(120, 440));
-        assert!(f.process_wheel(120, 460));
-        assert!(!f.process_wheel(120, 480));
+        assert!(f.process_wheel(120, 365));
+        assert!(f.process_wheel(120, 380));
+        assert!(!f.process_wheel(120, 395));
         assert_eq!(f.total_sustained_reversals, 1);
-        assert_eq!(f.drain_injections(), vec![120, 120, 120, 120]);
+        assert_eq!(f.drain_injections(), vec![120, 120, 120]);
     }
 
     #[test]
-    fn quadruple_tick_glitch_burst_converts_forward_without_freezing() {
+    fn triple_tick_glitch_burst_converts_forward_without_freezing() {
         let mut f = ScrollFilter::new(false, 1200, true);
         seed_confident_swipe(&mut f, 120, 100);
         assert!(f.process_wheel(-120, 400));
         assert!(f.drain_injections().is_empty());
-        assert!(f.process_wheel(-120, 410));
-        assert!(f.process_wheel(-120, 433));
-        assert!(f.process_wheel(-120, 455));
+        assert!(f.process_wheel(-120, 415));
+        assert!(f.process_wheel(-120, 435));
         assert!(f.drain_injections().is_empty());
-        f.resolve_expired(580);
-        assert_eq!(f.drain_injections(), vec![120, 120, 120, 120]);
+        f.resolve_expired(560);
+        assert_eq!(f.drain_injections(), vec![120, 120, 120]);
         assert!(!f.process_wheel(120, 750));
     }
 
@@ -860,13 +859,12 @@ mod tests {
         assert!(!f.process_wheel(-120, 1498));
         let _ = f.drain_injections();
         assert!(!f.process_wheel(120, 1596));
-        // Now locked UP — next 4 DN glitches inside 600ms reset zone convert to UP!
-        assert!(f.process_wheel(-120, 2100));
-        assert!(f.process_wheel(-120, 2120));
-        assert!(f.process_wheel(-120, 2140));
-        assert!(f.process_wheel(-120, 2160));
-        f.resolve_expired(2300);
-        assert_eq!(f.drain_injections(), vec![120, 120, 120, 120]);
+        // Now locked UP — next 3 DN glitches inside 500ms reset zone convert to UP without reversing
+        assert!(f.process_wheel(-120, 1990));
+        assert!(f.process_wheel(-120, 2010));
+        assert!(f.process_wheel(-120, 2030));
+        f.resolve_expired(2160);
+        assert_eq!(f.drain_injections(), vec![120, 120, 120]);
     }
 
     #[test]
@@ -910,11 +908,11 @@ mod tests {
     fn switch_zone_3_tick_reversal_switches_cleanly() {
         let mut f = ScrollFilter::new(false, 1200, true);
         seed_confident_swipe(&mut f, 120, 100);
-        // After >= 850ms pause, 3 clean DOWN ticks reverse immediately
-        assert!(f.process_wheel(-120, 1000));
+        // After >= 600ms pause, 3 clean DOWN ticks reverse immediately
+        assert!(f.process_wheel(-120, 720));
         assert!(f.drain_injections().is_empty());
-        assert!(f.process_wheel(-120, 1020));
-        assert!(!f.process_wheel(-120, 1040));
+        assert!(f.process_wheel(-120, 740));
+        assert!(!f.process_wheel(-120, 760));
         assert_eq!(f.drain_injections(), vec![-120, -120]);
     }
 
@@ -949,7 +947,7 @@ mod tests {
     }
 
     #[test]
-    fn multi_swipe_opposite_ticks_break_lock_by_7th_tick() {
+    fn multi_swipe_opposite_ticks_break_lock_by_6th_tick() {
         let mut f = ScrollFilter::new(false, 1200, true);
         seed_confident_swipe(&mut f, -120, 100);
         assert!(f.process_wheel(120, 300));
@@ -959,11 +957,7 @@ mod tests {
         let _ = f.drain_injections();
         assert!(f.process_wheel(120, 620));
         assert!(f.process_wheel(120, 640));
-        assert!(f.process_wheel(120, 660));
-        f.resolve_expired(790);
-        let _ = f.drain_injections();
-        assert!(!f.process_wheel(120, 950));
-        assert!(!f.process_wheel(120, 970));
+        assert!(!f.process_wheel(120, 660));
     }
 
     #[test]

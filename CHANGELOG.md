@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.1.2 - 2026-12-18
+
+- Recognized sudden direction swaps earlier: lowered rapid reversal from 5 notches to 4, shortened the 3-notch switch window from `850 ms` to `600 ms`, shortened cumulative lock break from 7 notches to 6, and narrowed the backward reset zone to `500 ms`.
+
 ## 2.1.1 - 2026-12-18
 
 - Lowered the swipe-start probe gap from `500 ms` to `420 ms` (with a `35 ms` tight recovery window) and added unconfirmed `R -> [65-120 ms] -> W -> W` switch recovery so natural 1-glitch direction switches never push backwards.
