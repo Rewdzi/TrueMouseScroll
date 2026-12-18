@@ -47,7 +47,7 @@ const PAYLOAD_LICENSE: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR")
 
 const PRODUCT_NAME: &str = "True Mouse Scroll";
 const FOLDER_NAME: &str = "TrueMouseScroll";
-const PRODUCT_VERSION: &str = "2.0.7";
+const PRODUCT_VERSION: &str = "2.0.8";
 const RUN_KEY_PATH: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const UNINSTALL_KEY_PATH: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\TrueMouseScroll";
 

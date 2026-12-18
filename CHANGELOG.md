@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.8 - 2026-12-18
+
+- Eliminated frozen swipes during continuous scrolling by converting held opposite-direction glitch bursts forward within the 500 ms finger-lift reset zone.
+- Allowed clean 3-notch direction reversals after a >= 500 ms pause and required 2 real same-direction notches in the current swipe before instant-converting mid-swipe bounces.
+
 ## 2.0.7 - 2026-12-18
 
 - Hold the first opposite notch at the start of a new swipe (gap >= 150 ms) instead of instant-converting backwards, eliminating wrong-way jerks when intentionally reversing direction while keeping zero-delay mid-swipe glitch flipping.

@@ -7,12 +7,14 @@ pub const MIN_ADAPTIVE_MS: i32 = 60;
 pub const MAX_ADAPTIVE_MS: i32 = 300;
 pub const SUSTAINED_REVERSAL_GAP_MS: i64 = 180;
 pub const SUSTAINED_REVERSAL_TICKS: usize = 5;
+pub const SWITCH_REVERSAL_TICKS: usize = 3;
 pub const POST_PAUSE_REVERSAL_TICKS: usize = 3;
 pub const CUMULATIVE_REVERSAL_TICKS: usize = 7;
 pub const CONFIDENCE_TICKS: usize = 3;
 pub const HOLD_CONFIRM_MS: i64 = 85;
 pub const POST_PAUSE_GUARD_MS: i64 = 125;
 pub const SWIPE_GAP_MS: i64 = 150;
+pub const RESET_ZONE_MS: i64 = 500;
 pub const SWIPE_FINISH_MS: i64 = 110;
 pub const SWIPE_TARGET_TICKS: usize = 6;
 pub const MAX_SWIPE_TOPUP_TICKS: usize = 3;
@@ -62,6 +64,7 @@ pub struct ScrollFilter {
     pending_dir: i32,
     pending_at: i64,
     pending_after_pause: bool,
+    pending_first_gap_ms: i64,
     injections: VecDeque<i32>,
     history: VecDeque<WheelEvent>,
     bounce_samples: VecDeque<i32>,
@@ -96,6 +99,7 @@ impl ScrollFilter {
             pending_dir: 0,
             pending_at: 0,
             pending_after_pause: false,
+            pending_first_gap_ms: 0,
             injections: VecDeque::with_capacity(16),
             history: VecDeque::with_capacity(HISTORY_CAPACITY),
             bounce_samples: VecDeque::with_capacity(BOUNCE_SAMPLE_CAPACITY),
@@ -224,6 +228,11 @@ impl ScrollFilter {
         }
 
         self.resolve_expired(now);
+        let since_prev_raw = if self.last_raw_at == 0 {
+            0
+        } else {
+            now - self.last_raw_at
+        };
         let is_new_swipe = self.swipe_last_at == 0 || now - self.swipe_last_at >= SWIPE_GAP_MS;
         if is_new_swipe {
             self.swipe_ticks = 0;
@@ -235,11 +244,6 @@ impl ScrollFilter {
         let active_lock = self.active_lock_ms();
         self.event_seq += 1;
         let seq = self.event_seq;
-        let since_prev_raw = if self.last_raw_at == 0 {
-            0
-        } else {
-            now - self.last_raw_at
-        };
         self.last_raw_at = now;
         self.total_events += 1;
 
@@ -295,6 +299,7 @@ impl ScrollFilter {
                 self.pending_dir = direction;
                 self.pending_at = now;
                 self.pending_after_pause = true;
+                self.pending_first_gap_ms = since_accepted;
                 ev.outcome = "HELD: post-pause guard".to_string();
                 self.total_blocked += 1;
                 block = true;
@@ -305,10 +310,15 @@ impl ScrollFilter {
                 {
                     self.flush_pending_on_expiry();
                 }
+                if self.pending.is_empty() {
+                    self.pending_first_gap_ms = since_prev_raw;
+                }
 
                 self.cumulative_opposite_ticks += 1;
                 let required_ticks = if self.pending_after_pause {
                     POST_PAUSE_REVERSAL_TICKS
+                } else if self.pending_first_gap_ms >= RESET_ZONE_MS {
+                    SWITCH_REVERSAL_TICKS
                 } else {
                     SUSTAINED_REVERSAL_TICKS
                 };
@@ -342,7 +352,7 @@ impl ScrollFilter {
                     self.swipe_had_glitch = false;
                 } else if !self.pending_after_pause
                     && new_count == 1
-                    && !is_new_swipe
+                    && self.swipe_real_ticks >= 2
                     && self.cumulative_opposite_ticks < 3
                     && self.forward_convert_mode
                     && self.last_accepted_dir != 0
@@ -499,6 +509,7 @@ impl ScrollFilter {
         self.pending_dir = 0;
         self.pending_at = 0;
         self.pending_after_pause = false;
+        self.pending_first_gap_ms = 0;
     }
 
     fn flush_pending_on_expiry(&mut self) {
@@ -523,10 +534,15 @@ impl ScrollFilter {
 
     fn flush_pending_as_glitch(&mut self, confirmed_by_return: bool) {
         let items: Vec<PendingItem> = self.pending.drain(..).collect();
+        let first_gap = self.pending_first_gap_ms;
+        let item_count = items.len();
         for item in items {
             if self.forward_convert_mode && self.last_accepted_dir != 0 {
                 if !item.instant_converted {
-                    if confirmed_by_return || (self.cumulative_opposite_ticks < 2 && self.swipe_real_ticks > 0) {
+                    if confirmed_by_return
+                        || (first_gap < RESET_ZONE_MS && self.cumulative_opposite_ticks <= 4)
+                        || (item_count <= 2 && self.swipe_real_ticks > 0)
+                    {
                         self.injections
                             .push_back(self.last_accepted_dir * item.delta.abs());
                         self.total_converted += 1;
@@ -610,6 +626,7 @@ mod tests {
     #[test]
     fn isolated_reverse_tick_converts_instantly_with_zero_delay() {
         let mut f = ScrollFilter::new(false, 1200, true);
+        f.process_wheel(-120, 80);
         f.process_wheel(-120, 100);
         assert!(f.process_wheel(120, 140));
         assert_eq!(f.drain_injections(), vec![-120]);
@@ -654,19 +671,19 @@ mod tests {
     }
 
     #[test]
-    fn quadruple_tick_glitch_burst_is_caught_without_reversing() {
+    fn quadruple_tick_glitch_burst_converts_forward_without_freezing() {
         let mut f = ScrollFilter::new(false, 1200, true);
         seed_confident_swipe(&mut f, 120, 100);
-        // Reproduces real 4-tick wrong-way burst at t=104624..104679ms
+        // Reproduces real 4-tick wrong-way burst inside reset zone (gap 300ms < 500ms)
         assert!(f.process_wheel(-120, 400));
         assert!(f.drain_injections().is_empty());
         assert!(f.process_wheel(-120, 410));
         assert!(f.process_wheel(-120, 433));
         assert!(f.process_wheel(-120, 455));
         assert!(f.drain_injections().is_empty());
+        // Converts forward instead of freezing, and stays locked UP
         f.resolve_expired(550);
-        assert!(f.drain_injections().is_empty());
-        // Still locked UP — next UP tick passes cleanly without flipping
+        assert_eq!(f.drain_injections(), vec![120, 120, 120, 120]);
         assert!(!f.process_wheel(120, 750));
     }
 
@@ -696,12 +713,12 @@ mod tests {
         // Reproduces real Swipe 2: DN(0ms), UP(64ms), UP(96ms) after 800ms pause
         assert!(!f.process_wheel(-120, 900));
         assert!(f.process_wheel(120, 964));
-        assert_eq!(f.drain_injections(), vec![-120]);
+        assert!(f.drain_injections().is_empty());
         assert!(f.process_wheel(120, 996));
         assert!(f.drain_injections().is_empty());
-        // 85ms later: 2nd UP expires (unconfirmed 2-tick opposite burst blocked cleanly, swipe_ticks=2)
+        // 85ms later: both UP notches convert forward (total 3 notches so far)
         f.resolve_expired(1085);
-        let _ = f.drain_injections();
+        assert_eq!(f.drain_injections(), vec![-120, -120]);
         // 110ms after last tick: swipe finished short with real DN tick -> top up +3 notches
         f.resolve_expired(1110);
         assert_eq!(f.drain_injections(), vec![-120, -120, -120]);
@@ -712,20 +729,14 @@ mod tests {
         let mut f = ScrollFilter::new(false, 1200, true);
         f.swipe_fill_mode = true;
         seed_confident_swipe(&mut f, 120, 100);
-        // User tries to scroll DOWN (pure opposite swipe, 3 ticks, zero UP ticks)
-        assert!(f.process_wheel(-120, 400));
+        // User pauses >= 500ms (switch zone) and starts scrolling DOWN (3 ticks)
+        assert!(f.process_wheel(-120, 650));
         assert!(f.drain_injections().is_empty());
-        assert!(f.process_wheel(-120, 420));
-        assert!(f.process_wheel(-120, 440));
-        // Must NOT fire +3 UP top-up notches or convert ticks into UP
-        f.resolve_expired(700);
+        assert!(f.process_wheel(-120, 670));
         assert!(f.drain_injections().is_empty());
-        // Next short DOWN swipe (4 more ticks = 7 cumulative) breaks lock cleanly to DOWN!
-        assert!(f.process_wheel(-120, 850));
-        assert!(f.drain_injections().is_empty());
-        assert!(f.process_wheel(-120, 870));
-        assert!(f.process_wheel(-120, 890));
-        assert!(!f.process_wheel(-120, 910));
+        // 3rd tick in switch zone reverses immediately with ZERO backward UP ticks!
+        assert!(!f.process_wheel(-120, 690));
+        assert_eq!(f.drain_injections(), vec![-120, -120]);
     }
 
     #[test]
