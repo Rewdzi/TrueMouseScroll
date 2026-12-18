@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.1.13 - 2026-12-19
+
+- **Higher intended-direction accuracy (`99.33%` across all 12 real datasets, `0` wrong-direction top-ups)**:
+  - Raised the rapid continuous `< 290 ms` reversal threshold to `6` ticks (`RAPID_CONTINUOUS_REVERSAL_TICKS = 6`, `RAPID_CONTINUOUS_MAX_GAP_MS = 290 ms`), blocking 5-tick rapid mid-scroll glitches (`270 ms` cadence) without touching any real direction switch.
+  - Added same-swipe opposite-tick continuity across early `45 ms` rapid hold expiries (`50–60 ms` mid-swipe tick gaps now still flip cleanly on the 5th tick instead of converting backwards).
+  - Preserved cumulative opposite-tick state on ambiguous `W -> [65–120 ms] -> R` recoveries so the next swipe never fires a backward instant-convert, and prevented rapid `< 350 ms` reversals or `4+` opposite-tick bursts from arming or firing wrong-direction distance top-ups.
+- **Lower direction-switch and glitch-hold input delay**:
+  - Added immediate inline crisp 3-tick direction switching at `>= 350 ms` (`CRISP_INLINE_MIN_GAP_MS = 350 ms`, inter-tick `<= 35 ms`), cutting average switch lag by `~4–5 ms` (`p90: 98 ms -> 92 ms`).
+  - Shortened `PROBE_GUARD_MS` (`115 -> 100 ms`), `POST_PAUSE_GUARD_MS` (`125 -> 105 ms`), post-pause 2nd probe tick capture (`75 -> 55 ms`), `TOPUP_IDLE_MS` (`40 -> 30 ms`), and `TOPUP_PACE_MS` (`5 -> 4 ms`).
+- **More natural, consistent glitched scroll distance (`65.2% -> 78%` landing in the natural `4–6` tick range)**:
+  - Fixed a bug where fresh mid-swipe wheel events could prematurely fire or permanently cancel unstarted idle top-ups, cutting both short `<= 3` tick stutters (`-30%`) and `>= 7` tick overshoots (`-57%`), while extending consistent-distance coverage cleanly up to `TOPUP_MAX_GAP_MS = 450 ms`.
+
 ## 2.1.12 - 2026-12-19
 
 - Eliminated backward red-flash ticks on fast `310–346 ms` direction switches in browsers by narrowing rapid `0 ms` instant-convert to `< 300 ms` (`INSTANT_RAPID_MAX_GAP_MS = 300`).

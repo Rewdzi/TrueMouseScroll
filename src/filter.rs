@@ -8,16 +8,21 @@ pub const MAX_ADAPTIVE_MS: i32 = 300;
 pub const SUSTAINED_REVERSAL_GAP_MS: i64 = 180;
 pub const SUSTAINED_REVERSAL_TICKS: usize = 4;
 pub const RAPID_CADENCE_REVERSAL_TICKS: usize = 5;
+pub const RAPID_CONTINUOUS_REVERSAL_TICKS: usize = 6;
+pub const RAPID_CONTINUOUS_MAX_GAP_MS: i64 = 290;
 pub const FAST_4_REVERSAL_MIN_GAP_MS: i64 = 350;
 pub const INSTANT_RAPID_MAX_GAP_MS: i64 = 300;
-pub const TOPUP_MAX_GAP_MS: i64 = 420;
+pub const TOPUP_MAX_GAP_MS: i64 = 450;
 pub const TOPUP_MIN_MEDIAN: usize = 4;
 pub const TOPUP_SINGLE_SWIPE_MIN: usize = 5;
 pub const TOPUP_MAX_TARGET: usize = 6;
-pub const TOPUP_IDLE_MS: i64 = 40;
-pub const TOPUP_PACE_MS: i64 = 5;
+pub const TOPUP_IDLE_MS: i64 = 30;
+pub const TOPUP_PACE_MS: i64 = 4;
+pub const RAPID_1TICK_TOPUP_MIN_WAIT_MS: i64 = 60;
 pub const RECENT_SWIPES_CAPACITY: usize = 3;
 const WHEEL_DELTA: i32 = 120;
+pub const CRISP_INLINE_MIN_GAP_MS: i64 = 350;
+pub const CRISP_INLINE_MAX_TICK_MS: i64 = 35;
 pub const CRISP_3_EXPIRY_MIN_GAP_MS: i64 = 400;
 pub const CRISP_TICK_MAX_GAP_MS: i64 = 40;
 pub const SWITCH_REVERSAL_TICKS: usize = 3;
@@ -29,9 +34,10 @@ pub const CUMULATIVE_INLINE_MIN_TICKS: usize = 3;
 pub const CONFIDENCE_TICKS: usize = 3;
 pub const RAPID_HOLD_CONFIRM_MS: i64 = 45;
 pub const HOLD_CONFIRM_MS: i64 = 75;
-pub const POST_PAUSE_GUARD_MS: i64 = 125;
-pub const PROBE_GUARD_MS: i64 = 115;
+pub const POST_PAUSE_GUARD_MS: i64 = 105;
+pub const PROBE_GUARD_MS: i64 = 100;
 pub const PROBE_SECOND_TICK_MAX_GAP_MS: i64 = 75;
+pub const PROBE_POST_PAUSE_SECOND_TICK_MAX_GAP_MS: i64 = 55;
 pub const PROBE_TRIGGER_GAP_MS: i64 = 380;
 pub const RWW_SWITCH_MIN_GAP_MS: i64 = 300;
 pub const SWIPE_GAP_MS: i64 = 150;
@@ -88,6 +94,11 @@ pub struct ScrollFilter {
     swipe_emitted_ticks: usize,
     swipe_had_glitch: bool,
     swipe_topup_done: bool,
+    swipe_topup_emitted: bool,
+    swipe_was_rapid_reversal: bool,
+    swipe_opp_ticks: usize,
+    swipe_opp_dir: i32,
+    swipe_opp_first_gap_ms: i64,
     swipe_last_at: i64,
     swipe_start_gap_ms: i64,
     last_raw_at: i64,
@@ -131,6 +142,11 @@ impl ScrollFilter {
             swipe_emitted_ticks: 0,
             swipe_had_glitch: false,
             swipe_topup_done: false,
+            swipe_topup_emitted: false,
+            swipe_was_rapid_reversal: false,
+            swipe_opp_ticks: 0,
+            swipe_opp_dir: 0,
+            swipe_opp_first_gap_ms: 0,
             swipe_last_at: 0,
             swipe_start_gap_ms: 0,
             last_raw_at: 0,
@@ -176,6 +192,11 @@ impl ScrollFilter {
         self.swipe_emitted_ticks = 0;
         self.swipe_had_glitch = false;
         self.swipe_topup_done = false;
+        self.swipe_topup_emitted = false;
+        self.swipe_was_rapid_reversal = false;
+        self.swipe_opp_ticks = 0;
+        self.swipe_opp_dir = 0;
+        self.swipe_opp_first_gap_ms = 0;
         self.swipe_last_at = 0;
         self.swipe_start_gap_ms = 0;
         self.recent_clean_swipes.clear();
@@ -200,6 +221,7 @@ impl ScrollFilter {
         self.injections.clear();
         self.clear_paced_topup();
         self.swipe_topup_done = true;
+        self.swipe_topup_emitted = false;
         self.clear_pending();
     }
 
@@ -231,6 +253,7 @@ impl ScrollFilter {
             && self.forward_convert_mode
             && self.swipe_had_glitch
             && !self.swipe_topup_done
+            && !(self.swipe_opp_ticks >= 4 && self.swipe_real_ticks == 0)
             && self.pending.is_empty()
             && self.probe_items.is_empty()
             && self.swipe_last_at != 0
@@ -290,6 +313,10 @@ impl ScrollFilter {
     }
 
     pub fn resolve_expired(&mut self, now: i64) {
+        self.resolve_expired_inner(now, true);
+    }
+
+    fn resolve_expired_inner(&mut self, now: i64, allow_same_swipe_topup: bool) {
         if let Some(last) = self.probe_items.last() {
             if self.pending.is_empty() && now - last.time_ms >= PROBE_GUARD_MS {
                 self.release_probe();
@@ -299,14 +326,22 @@ impl ScrollFilter {
         if !self.pending.is_empty() && now - self.pending_at >= limit {
             self.flush_pending_on_expiry();
         }
-        if self.swipe_needs_idle_topup_check() && now - self.swipe_last_at >= TOPUP_IDLE_MS {
-            self.maybe_schedule_topup(self.swipe_last_at + TOPUP_IDLE_MS);
+        let is_same_swipe = self.swipe_last_at != 0 && now - self.swipe_last_at < SWIPE_GAP_MS;
+        if (allow_same_swipe_topup || !is_same_swipe)
+            && self.swipe_needs_idle_topup_check()
+            && now - self.swipe_last_at >= TOPUP_IDLE_MS
+        {
+            self.maybe_schedule_topup(self.swipe_last_at + TOPUP_IDLE_MS, 0);
         }
         while !self.paced_topup.is_empty() && now >= self.next_topup_at {
+            if !allow_same_swipe_topup && is_same_swipe {
+                break;
+            }
             if let Some(delta) = self.paced_topup.pop_front() {
                 self.injections.push_back(delta);
                 self.swipe_emitted_ticks += 1;
                 self.total_distance_topups += 1;
+                self.swipe_topup_emitted = true;
                 self.next_topup_at += TOPUP_PACE_MS;
             }
         }
@@ -321,7 +356,7 @@ impl ScrollFilter {
 
         // Cancel any unfinished paced top-up before and after resolving so fresh user input wins immediately
         self.clear_paced_topup();
-        self.resolve_expired(now);
+        self.resolve_expired_inner(now, false);
         self.clear_paced_topup();
         let since_prev_raw = if self.last_raw_at == 0 {
             0
@@ -340,7 +375,28 @@ impl ScrollFilter {
             self.swipe_emitted_ticks = 0;
             self.swipe_had_glitch = false;
             self.swipe_topup_done = false;
+            self.swipe_topup_emitted = false;
+            self.swipe_was_rapid_reversal = false;
+            self.swipe_opp_ticks = 0;
+            self.swipe_opp_dir = 0;
+            self.swipe_opp_first_gap_ms = since_prev_raw;
             self.swipe_start_gap_ms = since_prev_raw;
+        }
+        if self.last_accepted_dir != 0
+            && direction != self.last_accepted_dir
+            && self.probe_items.is_empty()
+            && self.swipe_real_ticks == 0
+        {
+            if self.swipe_opp_dir != direction {
+                self.swipe_opp_ticks = 1;
+                self.swipe_opp_dir = direction;
+                self.swipe_opp_first_gap_ms = since_prev_raw;
+            } else {
+                self.swipe_opp_ticks += 1;
+            }
+        } else if direction == self.last_accepted_dir {
+            self.swipe_opp_ticks = 0;
+            self.swipe_opp_dir = 0;
         }
         self.swipe_last_at = now;
         let active_lock = self.active_lock_ms();
@@ -369,9 +425,14 @@ impl ScrollFilter {
             let probe_dir = self.probe_items[0].delta.signum();
             let last_probe_at = self.probe_items.last().unwrap().time_ms;
             if direction == probe_dir {
+                let max_second_gap = if self.last_accepted_dir == 0 {
+                    PROBE_SECOND_TICK_MAX_GAP_MS
+                } else {
+                    PROBE_POST_PAUSE_SECOND_TICK_MAX_GAP_MS
+                };
                 if self.pending.is_empty()
                     && self.probe_items.len() == 1
-                    && now - last_probe_at < PROBE_SECOND_TICK_MAX_GAP_MS
+                    && now - last_probe_at < max_second_gap
                 {
                     self.probe_items.push(ProbeItem {
                         history_seq: seq,
@@ -629,6 +690,8 @@ impl ScrollFilter {
                     POST_PAUSE_REVERSAL_TICKS
                 } else if self.pending_first_gap_ms >= SWITCH_ZONE_MS {
                     SWITCH_REVERSAL_TICKS
+                } else if self.pending_first_gap_ms < RAPID_CONTINUOUS_MAX_GAP_MS {
+                    RAPID_CONTINUOUS_REVERSAL_TICKS
                 } else if self.pending_first_gap_ms < FAST_4_REVERSAL_MIN_GAP_MS {
                     RAPID_CADENCE_REVERSAL_TICKS
                 } else {
@@ -645,8 +708,33 @@ impl ScrollFilter {
                     && self.swipe_real_ticks == 1
                     && (RECOVERY_MIN_GAP_MS..=RECOVERY_MAX_GAP_MS).contains(&self.pending_first_gap_ms)
                     && self.swipe_start_gap_ms >= RWW_SWITCH_MIN_GAP_MS;
+                // Crisp 3-tick direction switch (>= 350 ms gap, all inter-tick gaps <= 35 ms): flip immediately on tick 3
+                let crisp_inline_reversal = !self.pending_after_pause
+                    && new_count >= SWITCH_REVERSAL_TICKS
+                    && self.swipe_real_ticks == 0
+                    && self.pending_first_gap_ms >= CRISP_INLINE_MIN_GAP_MS
+                    && self.pending_max_gap_ms <= CRISP_INLINE_MAX_TICK_MS;
+                // Same-swipe continuity across an early rapid hold expiry (e.g. tick 1 expired at 45 ms, then 4 more arrive at 53 ms)
+                let carry_required_ticks = if self.swipe_opp_first_gap_ms >= SWITCH_ZONE_MS {
+                    SWITCH_REVERSAL_TICKS
+                } else if self.swipe_opp_first_gap_ms < RAPID_CONTINUOUS_MAX_GAP_MS {
+                    RAPID_CONTINUOUS_REVERSAL_TICKS
+                } else if self.swipe_opp_first_gap_ms < FAST_4_REVERSAL_MIN_GAP_MS {
+                    RAPID_CADENCE_REVERSAL_TICKS
+                } else {
+                    SUSTAINED_REVERSAL_TICKS
+                };
+                let carry_inline_reversal = !self.pending_after_pause
+                    && self.swipe_real_ticks == 0
+                    && new_count >= SWITCH_REVERSAL_TICKS
+                    && self.swipe_opp_ticks >= carry_required_ticks;
 
-                if new_count >= required_ticks || break_by_cumulative || rww_inline_reversal {
+                if new_count >= required_ticks
+                    || break_by_cumulative
+                    || rww_inline_reversal
+                    || crisp_inline_reversal
+                    || carry_inline_reversal
+                {
                     self.injections.clear();
                     let held_items: Vec<PendingItem> = self.pending.drain(..).collect();
                     let held_len = held_items.len();
@@ -660,6 +748,8 @@ impl ScrollFilter {
                         "accepted: reversal after pause".to_string()
                     } else if rww_inline_reversal {
                         "accepted: RWW inline reversal".to_string()
+                    } else if crisp_inline_reversal && new_count < required_ticks {
+                        "accepted: crisp 3-tick reversal".to_string()
                     } else if break_by_cumulative && new_count < required_ticks {
                         "accepted: multi-swipe reversal".to_string()
                     } else {
@@ -675,10 +765,13 @@ impl ScrollFilter {
                     self.swipe_real_ticks = held_len + 1;
                     self.swipe_emitted_ticks = held_len + 1;
                     self.swipe_had_glitch = false;
+                    self.swipe_opp_ticks = 0;
+                    self.swipe_opp_dir = 0;
                 } else if !self.pending_after_pause
                     && new_count == 1
                     && ((self.swipe_real_ticks >= 2 && self.cumulative_opposite_ticks < 3)
                         || (self.swipe_real_ticks == 0
+                            && self.swipe_opp_ticks <= 1
                             && self.pending_first_gap_ms < INSTANT_RAPID_MAX_GAP_MS
                             && self.dir_confidence_ticks >= CONFIDENCE_TICKS
                             && self.cumulative_opposite_ticks < 2))
@@ -826,11 +919,17 @@ impl ScrollFilter {
     }
 
     fn clear_paced_topup(&mut self) {
+        if !self.paced_topup.is_empty() && !self.swipe_topup_emitted {
+            self.swipe_topup_done = false;
+        }
         self.paced_topup.clear();
         self.next_topup_at = 0;
     }
 
     fn finalize_previous_swipe(&mut self) {
+        if self.swipe_was_rapid_reversal {
+            return;
+        }
         if !self.swipe_had_glitch
             && self.swipe_emitted_ticks >= 1
             && self.last_accepted_dir != 0
@@ -842,7 +941,7 @@ impl ScrollFilter {
         }
     }
 
-    fn maybe_schedule_topup(&mut self, schedule_at: i64) {
+    fn maybe_schedule_topup(&mut self, schedule_at: i64, min_start_at: i64) {
         if self.swipe_topup_done {
             return;
         }
@@ -866,7 +965,7 @@ impl ScrollFilter {
         for _ in 0..extra {
             self.paced_topup.push_back(delta);
         }
-        self.next_topup_at = schedule_at + TOPUP_PACE_MS;
+        self.next_topup_at = (schedule_at + TOPUP_PACE_MS).max(min_start_at);
     }
 
     fn clear_probe(&mut self) {
@@ -901,6 +1000,9 @@ impl ScrollFilter {
                 self.cumulative_opposite_ticks = self.cumulative_opposite_ticks.saturating_sub(1);
             }
         } else {
+            if self.last_accepted_dir != 0 && self.swipe_start_gap_ms < FAST_4_REVERSAL_MIN_GAP_MS {
+                self.swipe_was_rapid_reversal = true;
+            }
             self.last_accepted_dir = direction;
             self.dir_confidence_ticks = ticks;
             self.same_dir_streak = ticks;
@@ -1030,12 +1132,15 @@ impl ScrollFilter {
                 return;
             }
 
-            // 4) Multi-swipe cumulative reversal on expiry (require >= 3 ticks in breaking swipe so 1-2 tick glitches never false-flip)
+            // 4) Multi-swipe cumulative reversal on expiry (require >= 3 ticks in breaking swipe so 1-2 tick glitches never false-flip,
+            //    and never let a single rapid < 290 ms 5-tick glitch bypass the 6-tick rapid continuous guard)
             if self.swipe_real_ticks == 0
                 && item_count >= CUMULATIVE_INLINE_MIN_TICKS
                 && (self.cumulative_opposite_ticks >= CUMULATIVE_REVERSAL_TICKS
                     || (self.cumulative_opposite_ticks >= CUMULATIVE_CRISP_EXPIRY_TICKS
-                        && max_gap <= CUMULATIVE_CRISP_MAX_GAP_MS))
+                        && max_gap <= CUMULATIVE_CRISP_MAX_GAP_MS
+                        && (self.cumulative_opposite_ticks > item_count
+                            || first_gap >= RAPID_CONTINUOUS_MAX_GAP_MS)))
             {
                 let new_dir = self.pending_dir;
                 let new_at = self.pending_at;
@@ -1094,24 +1199,40 @@ impl ScrollFilter {
         if converted_any {
             self.swipe_had_glitch = true;
         }
-        // Short 1-2 tick glitches during rapid continuous scrolling (< 350 ms) must not accumulate reversal debt
-        if !confirmed_by_return && item_count <= 2 && first_gap < FAST_4_REVERSAL_MIN_GAP_MS {
-            self.cumulative_opposite_ticks =
-                self.cumulative_opposite_ticks.saturating_sub(item_count);
-        }
         // Never top up an ambiguous 1-tick W -> [65..120ms] -> R recovery pattern (could be a direction switch)
         let ambiguous_wr_recovery = !confirmed_by_return
             && self.swipe_real_ticks == 1
             && ((RECOVERY_MIN_GAP_MS..=RECOVERY_MAX_GAP_MS).contains(&first_gap)
                 || (had_probe_len == 1
                     && (RECOVERY_MIN_GAP_MS..=RECOVERY_MAX_GAP_MS).contains(&probe_rec_gap)));
+        // Short 1-2 tick glitches during rapid continuous scrolling (< 350 ms) must not accumulate reversal debt,
+        // except ambiguous W -> [65..120ms] -> R recoveries where keeping cum prevents a backward flash on the next swipe
+        if !confirmed_by_return
+            && item_count <= 2
+            && first_gap < FAST_4_REVERSAL_MIN_GAP_MS
+            && !ambiguous_wr_recovery
+        {
+            self.cumulative_opposite_ticks =
+                self.cumulative_opposite_ticks.saturating_sub(item_count);
+        }
+        let no_topup_heavy_opp =
+            !confirmed_by_return && (item_count >= 4 || self.swipe_opp_ticks >= 4) && self.swipe_real_ticks == 0;
+        let rapid_1tick_min_start = if !confirmed_by_return
+            && item_count == 1
+            && self.swipe_real_ticks == 0
+            && first_gap < FAST_4_REVERSAL_MIN_GAP_MS
+        {
+            self.swipe_last_at + RAPID_1TICK_TOPUP_MIN_WAIT_MS
+        } else {
+            0
+        };
         let expiry_time = self.pending_at + self.active_hold_limit_ms();
         self.clear_pending();
         if !confirmed_by_return && converted_any {
-            if ambiguous_wr_recovery {
+            if ambiguous_wr_recovery || no_topup_heavy_opp {
                 self.swipe_topup_done = true;
             } else {
-                self.maybe_schedule_topup(expiry_time);
+                self.maybe_schedule_topup(expiry_time, rapid_1tick_min_start);
             }
         }
     }
@@ -1224,26 +1345,39 @@ mod tests {
     fn rapid_4_tick_sudden_reversal_switches_at_350ms_plus() {
         let mut f = ScrollFilter::new(false, 1200, true);
         seed_confident_swipe(&mut f, -120, 100);
-        // 360ms gap (>= 350ms) and 55ms inter-tick gap must still reverse cleanly on the 4th tick
+        // 360ms gap (>= 350ms) and >35ms inter-tick gap (not crisp) reverses cleanly on the 4th tick
         assert!(f.process_wheel(120, 460));
         assert!(f.drain_injections().is_empty());
-        assert!(f.process_wheel(120, 473));
-        assert!(f.process_wheel(120, 481));
-        assert!(!f.process_wheel(120, 536));
+        assert!(f.process_wheel(120, 502));
+        assert!(f.process_wheel(120, 512));
+        assert!(!f.process_wheel(120, 567));
         assert_eq!(f.total_sustained_reversals, 1);
         assert_eq!(f.drain_injections(), vec![120, 120, 120]);
     }
 
     #[test]
-    fn crisp_3_tick_sudden_reversal_reverses_on_expiry() {
+    fn crisp_3_tick_sudden_reversal_switches_immediately_inline() {
         let mut f = ScrollFilter::new(false, 1200, true);
         seed_confident_swipe(&mut f, -120, 100);
-        // Crisp 3-notch sudden reversal after >= 400 ms switches cleanly on expiry without pushing backwards
+        // Crisp 3-notch sudden reversal (>= 350 ms gap, inter-tick <= 35 ms) flips immediately on tick 3 with 0ms hold wait
+        assert!(f.process_wheel(120, 465));
+        assert!(f.process_wheel(120, 480));
+        assert!(!f.process_wheel(120, 495));
+        assert_eq!(f.total_sustained_reversals, 1);
+        assert_eq!(f.drain_injections(), vec![120, 120]);
+        assert!(!f.process_wheel(120, 800));
+    }
+
+    #[test]
+    fn crisp_3_tick_sudden_reversal_38ms_gap_reverses_on_expiry() {
+        let mut f = ScrollFilter::new(false, 1200, true);
+        seed_confident_swipe(&mut f, -120, 100);
+        // Slightly slower crisp 3-notch reversal (36..40 ms inter-tick, >= 400 ms gap) still reverses cleanly on expiry
         assert!(f.process_wheel(120, 520));
-        assert!(f.process_wheel(120, 535));
-        assert!(f.process_wheel(120, 550));
+        assert!(f.process_wheel(120, 558));
+        assert!(f.process_wheel(120, 596));
         assert!(f.drain_injections().is_empty());
-        f.resolve_expired(670);
+        f.resolve_expired(680);
         assert_eq!(f.drain_injections(), vec![120, 120, 120]);
         assert!(!f.process_wheel(120, 800));
     }
@@ -1285,11 +1419,11 @@ mod tests {
         assert!(f.process_wheel(-120, 1498));
         assert!(!f.process_wheel(120, 1596));
         assert_eq!(f.drain_injections(), vec![120, 120]);
-        // Now locked UP — next 3 DN glitches inside 400ms convert to UP without reversing
+        // Now locked UP — next 3 stuttery DN glitches inside 400ms (> 35ms inter-tick) convert to UP without reversing
         assert!(f.process_wheel(-120, 1990));
-        assert!(f.process_wheel(-120, 2010));
-        assert!(f.process_wheel(-120, 2030));
-        f.resolve_expired(2160);
+        assert!(f.process_wheel(-120, 2034));
+        assert!(f.process_wheel(-120, 2072));
+        f.resolve_expired(2200);
         assert_eq!(f.drain_injections(), vec![120, 120, 120]);
     }
 
@@ -1663,18 +1797,18 @@ mod tests {
         assert_eq!(f.drain_injections(), vec![-120]);
         assert!(f.process_wheel(120, t3 + 280));
         assert_eq!(f.topup_target(), Some(5));
-        // Rapid hold expires at t3 + 280 + 45 = t3 + 325: converts tick 2, paces 3 more at +5, +10, +15 ms
+        // Rapid hold expires at t3 + 280 + 45 = t3 + 325: converts tick 2, paces 3 more at +4, +8, +12 ms
         f.resolve_expired(t3 + 325);
         assert_eq!(f.drain_injections(), vec![-120]);
         assert_eq!(f.next_hold_wait_ms(t3 + 325), Some(TOPUP_PACE_MS as u32));
-        f.resolve_expired(t3 + 330);
+        f.resolve_expired(t3 + 329);
         assert_eq!(f.drain_injections(), vec![-120]);
-        f.resolve_expired(t3 + 335);
+        f.resolve_expired(t3 + 333);
         assert_eq!(f.drain_injections(), vec![-120]);
-        f.resolve_expired(t3 + 340);
+        f.resolve_expired(t3 + 337);
         assert_eq!(f.drain_injections(), vec![-120]);
         // Zero spin once complete
-        assert_eq!(f.next_hold_wait_ms(t3 + 340), None);
+        assert_eq!(f.next_hold_wait_ms(t3 + 337), None);
         assert_eq!(f.total_distance_topups, 3);
     }
 
@@ -1709,12 +1843,12 @@ mod tests {
         let t5 = seed_clean_swipe(&mut f, -120, t4 + 250, 6);
         assert!(f.process_wheel(120, t5 + 240));
         assert_eq!(f.drain_injections(), vec![-120]); // 1 instant-converted at 0ms
-        f.resolve_expired(t5 + 285); // 45ms expiry schedules 5 paced ticks
+        f.resolve_expired(t5 + 285); // 45ms expiry schedules 5 paced ticks starting at +60ms (t5 + 300)
         assert!(f.drain_injections().is_empty());
-        f.resolve_expired(t5 + 290);
-        assert_eq!(f.drain_injections(), vec![-120]); // 1 paced tick delivered at +5ms
+        f.resolve_expired(t5 + 300);
+        assert_eq!(f.drain_injections(), vec![-120]); // 1 paced tick delivered at +60ms
         // User scrolls again before the remaining 4 paced ticks fire -> cancels them cleanly
-        assert!(!f.process_wheel(-120, t5 + 293));
+        assert!(!f.process_wheel(-120, t5 + 302));
         assert!(f.drain_injections().is_empty());
         f.resolve_expired(t5 + 500);
         assert!(f.drain_injections().is_empty());
@@ -1728,19 +1862,19 @@ mod tests {
         let t1 = seed_clean_swipe(&mut f, -120, 1000, 5);
         let t2 = seed_clean_swipe(&mut f, -120, t1 + 250, 5);
         let t3 = seed_clean_swipe(&mut f, -120, t2 + 250, 5);
-        // Mixed glitched swipe: tick 1 instant-converted at 0ms, tick 2 passes (total 2 emitted, needs 3 more after 40ms idle)
+        // Mixed glitched swipe: tick 1 instant-converted at 0ms, tick 2 passes (total 2 emitted, needs 3 more after 30ms idle)
         assert!(f.process_wheel(120, t3 + 240));
         assert_eq!(f.drain_injections(), vec![-120]);
         assert!(!f.process_wheel(-120, t3 + 270));
         assert!(f.drain_injections().is_empty());
         assert!(f.has_pending_work());
         assert_eq!(f.next_hold_wait_ms(t3 + 270), Some(TOPUP_IDLE_MS as u32));
-        f.resolve_expired(t3 + 310); // schedules 3 paced ticks at +5, +10, +15 ms
+        f.resolve_expired(t3 + 300); // schedules 3 paced ticks at +4, +8, +12 ms
         assert!(f.drain_injections().is_empty());
-        f.resolve_expired(t3 + 335);
+        f.resolve_expired(t3 + 320);
         assert_eq!(f.drain_injections(), vec![-120, -120, -120]);
         assert_eq!(f.total_distance_topups, 3);
-        assert_eq!(f.next_hold_wait_ms(t3 + 335), None);
+        assert_eq!(f.next_hold_wait_ms(t3 + 320), None);
     }
 
     #[test]
@@ -1806,5 +1940,60 @@ mod tests {
         assert!(f.process_wheel(-120, 2122));
         assert!(!f.process_wheel(120, 2189));
         assert_eq!(f.drain_injections(), vec![120, 120]);
+    }
+
+    #[test]
+    fn rapid_270ms_5_tick_glitch_burst_does_not_false_flip() {
+        let mut f = ScrollFilter::new(false, 1200, true);
+        // Reproduces S42 in live v2.1.12 web diag: 270 ms continuous cadence (< 290 ms) requires 6 ticks to reverse
+        let t = seed_clean_swipe(&mut f, -120, 1000, 6);
+        assert!(f.process_wheel(120, t + 270));
+        assert_eq!(f.drain_injections(), vec![-120]);
+        assert!(f.process_wheel(120, t + 286));
+        assert!(f.process_wheel(120, t + 303));
+        assert!(f.process_wheel(120, t + 320));
+        assert!(f.process_wheel(120, t + 337));
+        assert_eq!(f.total_sustained_reversals, 0);
+        f.resolve_expired(t + 500);
+        // Converts the remaining 4 ticks forward and adds ZERO top-ups on 4+ opposite ticks
+        assert_eq!(f.drain_injections(), vec![-120, -120, -120, -120]);
+        assert_eq!(f.total_distance_topups, 0);
+    }
+
+    #[test]
+    fn same_swipe_carry_flips_5_tick_reversal_across_53ms_gap_with_zero_wrong_topup() {
+        let mut f = ScrollFilter::new(false, 1200, true);
+        // Reproduces S214 in v215_visual_diag: 295ms gap, 5 real UP ticks with a 53ms gap after tick 1
+        let t1 = seed_clean_swipe(&mut f, -120, 1000, 6);
+        let t2 = seed_clean_swipe(&mut f, -120, t1 + 250, 6);
+        assert!(f.process_wheel(120, t2 + 295));
+        assert_eq!(f.drain_injections(), vec![-120]); // tick 1 instant-converted
+        // Tick 1 expires at +45ms (t2 + 340), but 1-tick rapid top-up waits until +60ms (t2 + 355)
+        f.resolve_expired(t2 + 345);
+        assert!(f.drain_injections().is_empty());
+        // Tick 2 arrives at +53ms (t2 + 348), cancelling the unstarted top-up cleanly
+        assert!(f.process_wheel(120, t2 + 348));
+        assert!(f.drain_injections().is_empty());
+        assert!(f.process_wheel(120, t2 + 357));
+        assert!(f.process_wheel(120, t2 + 374));
+        // Tick 5 (5th opposite tick in same swipe) flips immediately!
+        assert!(!f.process_wheel(120, t2 + 395));
+        assert_eq!(f.total_sustained_reversals, 1);
+        assert_eq!(f.drain_injections(), vec![120, 120, 120]);
+        assert_eq!(f.total_distance_topups, 0);
+    }
+
+    #[test]
+    fn ambiguous_wr_preserves_cum_and_prevents_next_swipe_backward_flash() {
+        let mut f = ScrollFilter::new(false, 1200, true);
+        // Reproduces S283 in live v2.1.12 web diag: W -> 69ms -> R followed 280ms later by real R swipe
+        let t = seed_clean_swipe(&mut f, 120, 1000, 5);
+        assert!(!f.process_wheel(120, t + 335));
+        assert!(f.process_wheel(-120, t + 404)); // +69ms ambiguous WR
+        f.resolve_expired(t + 550);
+        assert_eq!(f.drain_injections(), vec![120]);
+        // Next swipe 280ms later: cum was preserved at 1, so tick 1 must NOT backward instant-convert to UP!
+        assert!(f.process_wheel(-120, t + 684));
+        assert!(f.drain_injections().is_empty());
     }
 }
