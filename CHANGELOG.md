@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.7 - 2026-12-18
+
+- Hold the first opposite notch at the start of a new swipe (gap >= 150 ms) instead of instant-converting backwards, eliminating wrong-way jerks when intentionally reversing direction while keeping zero-delay mid-swipe glitch flipping.
+- Tuned swipe confirmation thresholds (5 ticks mid-scroll, 3 ticks after pause, 7 cumulative, 85 ms hold window) against a 1,164-notch real-world benchmark dataset.
+
 ## 2.0.6 - 2026-12-18
 
 - Fixed a bug where `Fill skipped notches on glitched swipes` could push backwards on a short opposite-direction swipe trying to reverse.

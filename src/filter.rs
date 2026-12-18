@@ -6,13 +6,13 @@ pub const DEFAULT_LOCK_MS: i32 = 1200;
 pub const MIN_ADAPTIVE_MS: i32 = 60;
 pub const MAX_ADAPTIVE_MS: i32 = 300;
 pub const SUSTAINED_REVERSAL_GAP_MS: i64 = 180;
-pub const SUSTAINED_REVERSAL_TICKS: usize = 4;
+pub const SUSTAINED_REVERSAL_TICKS: usize = 5;
 pub const POST_PAUSE_REVERSAL_TICKS: usize = 3;
-pub const CUMULATIVE_REVERSAL_TICKS: usize = 6;
+pub const CUMULATIVE_REVERSAL_TICKS: usize = 7;
 pub const CONFIDENCE_TICKS: usize = 3;
-pub const HOLD_CONFIRM_MS: i64 = 65;
+pub const HOLD_CONFIRM_MS: i64 = 85;
 pub const POST_PAUSE_GUARD_MS: i64 = 125;
-pub const SWIPE_GAP_MS: i64 = 140;
+pub const SWIPE_GAP_MS: i64 = 150;
 pub const SWIPE_FINISH_MS: i64 = 110;
 pub const SWIPE_TARGET_TICKS: usize = 6;
 pub const MAX_SWIPE_TOPUP_TICKS: usize = 3;
@@ -224,7 +224,8 @@ impl ScrollFilter {
         }
 
         self.resolve_expired(now);
-        if self.swipe_last_at == 0 || now - self.swipe_last_at >= SWIPE_GAP_MS {
+        let is_new_swipe = self.swipe_last_at == 0 || now - self.swipe_last_at >= SWIPE_GAP_MS;
+        if is_new_swipe {
             self.swipe_ticks = 0;
             self.swipe_real_ticks = 0;
             self.swipe_had_glitch = false;
@@ -341,6 +342,7 @@ impl ScrollFilter {
                     self.swipe_had_glitch = false;
                 } else if !self.pending_after_pause
                     && new_count == 1
+                    && !is_new_swipe
                     && self.cumulative_opposite_ticks < 3
                     && self.forward_convert_mode
                     && self.last_accepted_dir != 0
@@ -524,7 +526,7 @@ impl ScrollFilter {
         for item in items {
             if self.forward_convert_mode && self.last_accepted_dir != 0 {
                 if !item.instant_converted {
-                    if confirmed_by_return || self.cumulative_opposite_ticks < 3 {
+                    if confirmed_by_return || (self.cumulative_opposite_ticks < 2 && self.swipe_real_ticks > 0) {
                         self.injections
                             .push_back(self.last_accepted_dir * item.delta.abs());
                         self.total_converted += 1;
@@ -627,43 +629,45 @@ mod tests {
     fn double_tick_glitch_converts_1_for_1_without_flipping() {
         let mut f = ScrollFilter::new(false, 1200, true);
         seed_confident_swipe(&mut f, 120, 100);
-        assert!(f.process_wheel(-120, 320));
+        // Mid-swipe glitch (gap 40ms < 150ms): tick 1 converts immediately, tick 2 held until return tick
+        assert!(f.process_wheel(-120, 140));
         assert_eq!(f.drain_injections(), vec![120]);
-        assert!(f.process_wheel(-120, 350));
+        assert!(f.process_wheel(-120, 165));
         assert!(f.drain_injections().is_empty());
-        f.resolve_expired(420);
+        assert!(!f.process_wheel(120, 200));
         assert_eq!(f.drain_injections(), vec![120]);
-        assert!(!f.process_wheel(120, 620));
     }
 
     #[test]
-    fn sustained_4_tick_reversal_replays_lead_in() {
+    fn sustained_5_tick_reversal_replays_lead_in() {
         let mut f = ScrollFilter::new(false, 1200, true);
         seed_confident_swipe(&mut f, -120, 100);
-        assert!(f.process_wheel(120, 140));
-        let _ = f.drain_injections();
-        assert!(f.process_wheel(120, 170));
-        assert!(f.process_wheel(120, 195));
-        assert!(!f.process_wheel(120, 220));
+        // New swipe (gap 300ms >= 150ms): holds tick 1 cleanly instead of jerking backwards!
+        assert!(f.process_wheel(120, 400));
+        assert!(f.drain_injections().is_empty());
+        assert!(f.process_wheel(120, 420));
+        assert!(f.process_wheel(120, 440));
+        assert!(f.process_wheel(120, 460));
+        assert!(!f.process_wheel(120, 480));
         assert_eq!(f.total_sustained_reversals, 1);
-        assert_eq!(f.drain_injections(), vec![120, 120, 120]);
+        assert_eq!(f.drain_injections(), vec![120, 120, 120, 120]);
     }
 
     #[test]
-    fn triple_tick_glitch_burst_is_caught_without_reversing() {
+    fn quadruple_tick_glitch_burst_is_caught_without_reversing() {
         let mut f = ScrollFilter::new(false, 1200, true);
         seed_confident_swipe(&mut f, 120, 100);
-        // Reproduces real 3-tick wrong-way burst at t=16986..17013ms
-        assert!(f.process_wheel(-120, 350));
-        assert_eq!(f.drain_injections(), vec![120]);
-        assert!(f.process_wheel(-120, 363));
-        assert!(f.process_wheel(-120, 377));
+        // Reproduces real 4-tick wrong-way burst at t=104624..104679ms
+        assert!(f.process_wheel(-120, 400));
         assert!(f.drain_injections().is_empty());
-        // Unconfirmed 3-tick opposite burst expires safely without pushing backwards or reversing
-        f.resolve_expired(450);
+        assert!(f.process_wheel(-120, 410));
+        assert!(f.process_wheel(-120, 433));
+        assert!(f.process_wheel(-120, 455));
+        assert!(f.drain_injections().is_empty());
+        f.resolve_expired(550);
         assert!(f.drain_injections().is_empty());
         // Still locked UP — next UP tick passes cleanly without flipping
-        assert!(!f.process_wheel(120, 600));
+        assert!(!f.process_wheel(120, 750));
     }
 
     #[test]
@@ -695,10 +699,10 @@ mod tests {
         assert_eq!(f.drain_injections(), vec![-120]);
         assert!(f.process_wheel(120, 996));
         assert!(f.drain_injections().is_empty());
-        // 65ms later: 2nd UP expires and converts 1-for-1 (total 3 notches so far)
-        f.resolve_expired(1062);
-        assert_eq!(f.drain_injections(), vec![-120]);
-        // 110ms after last tick: swipe finished short (3 < 6) -> top up +3 notches
+        // 85ms later: 2nd UP expires (unconfirmed 2-tick opposite burst blocked cleanly, swipe_ticks=2)
+        f.resolve_expired(1085);
+        let _ = f.drain_injections();
+        // 110ms after last tick: swipe finished short with real DN tick -> top up +3 notches
         f.resolve_expired(1110);
         assert_eq!(f.drain_injections(), vec![-120, -120, -120]);
     }
@@ -710,36 +714,38 @@ mod tests {
         seed_confident_swipe(&mut f, 120, 100);
         // User tries to scroll DOWN (pure opposite swipe, 3 ticks, zero UP ticks)
         assert!(f.process_wheel(-120, 400));
-        let _ = f.drain_injections();
+        assert!(f.drain_injections().is_empty());
         assert!(f.process_wheel(-120, 420));
         assert!(f.process_wheel(-120, 440));
-        // Must NOT fire +3 UP top-up notches or convert ticks 2..3 into UP once cum_opp >= 3
+        // Must NOT fire +3 UP top-up notches or convert ticks into UP
         f.resolve_expired(700);
         assert!(f.drain_injections().is_empty());
-        // Next short DOWN swipe (3 more ticks) must NOT push UP once and breaks lock to DOWN!
+        // Next short DOWN swipe (4 more ticks = 7 cumulative) breaks lock cleanly to DOWN!
         assert!(f.process_wheel(-120, 850));
         assert!(f.drain_injections().is_empty());
         assert!(f.process_wheel(-120, 870));
-        assert!(!f.process_wheel(-120, 890));
+        assert!(f.process_wheel(-120, 890));
+        assert!(!f.process_wheel(-120, 910));
     }
 
     #[test]
     fn single_stray_glitch_does_not_wipe_reversal_progress() {
         let mut f = ScrollFilter::new(false, 1200, true);
         seed_confident_swipe(&mut f, 120, 100);
-        // 3 DOWN ticks trying to reverse
+        // 4 DOWN ticks trying to reverse
         assert!(f.process_wheel(-120, 300));
         assert!(f.process_wheel(-120, 320));
         assert!(f.process_wheel(-120, 340));
-        f.resolve_expired(420);
+        assert!(f.process_wheel(-120, 360));
+        f.resolve_expired(460);
         let _ = f.drain_injections();
-        // 1 stray UP glitch must only decrement cum_opp by 1 (not reset to 0)
-        assert!(!f.process_wheel(120, 500));
-        // Next 4 DOWN ticks (3 + 1? -> 2 + 4 = 6) break lock cleanly
-        assert!(f.process_wheel(-120, 650));
-        assert!(f.process_wheel(-120, 670));
-        assert!(f.process_wheel(-120, 690));
-        assert!(!f.process_wheel(-120, 710));
+        // 1 stray UP glitch must only decrement cum_opp by 1 (4 -> 3, not 0)
+        assert!(!f.process_wheel(120, 520));
+        // Next 4 DOWN ticks (3 + 4 = 7) break lock cleanly
+        assert!(f.process_wheel(-120, 700));
+        assert!(f.process_wheel(-120, 720));
+        assert!(f.process_wheel(-120, 740));
+        assert!(!f.process_wheel(-120, 760));
     }
 
     #[test]
@@ -769,23 +775,24 @@ mod tests {
     }
 
     #[test]
-    fn multi_swipe_opposite_ticks_break_lock_by_6th_tick() {
+    fn multi_swipe_opposite_ticks_break_lock_by_7th_tick() {
         let mut f = ScrollFilter::new(false, 1200, true);
         seed_confident_swipe(&mut f, -120, 100);
-        // Swipe 1 UP (2 ticks)
+        // Swipe 1 UP (3 ticks)
         assert!(f.process_wheel(120, 300));
         assert!(f.process_wheel(120, 320));
-        f.resolve_expired(400);
+        assert!(f.process_wheel(120, 340));
+        f.resolve_expired(440);
         let _ = f.drain_injections();
         // Swipe 2 UP (3 ticks)
-        assert!(f.process_wheel(120, 550));
-        assert!(f.process_wheel(120, 570));
-        assert!(f.process_wheel(120, 590));
-        f.resolve_expired(680);
+        assert!(f.process_wheel(120, 600));
+        assert!(f.process_wheel(120, 620));
+        assert!(f.process_wheel(120, 640));
+        f.resolve_expired(740);
         let _ = f.drain_injections();
-        // Swipe 3 UP: 6th cumulative opposite tick MUST break the DOWN lock immediately!
-        assert!(!f.process_wheel(120, 820));
-        assert!(!f.process_wheel(120, 840));
+        // Swipe 3 UP: 7th cumulative opposite tick MUST break the DOWN lock immediately!
+        assert!(!f.process_wheel(120, 900));
+        assert!(!f.process_wheel(120, 920));
     }
 
     #[test]
