@@ -29,7 +29,7 @@ jobs:
       - uses: actions/checkout@v7
       - name: Build Linux release assets
         shell: bash
-        run: bash packaging/linux/build-linux.sh
+        run: bash packaging/build-linux.sh
       - uses: actions/upload-artifact@v7
         with:
           name: release-linux
@@ -43,7 +43,7 @@ jobs:
       - uses: actions/checkout@v7
       - name: Build macOS Universal release DMG
         shell: bash
-        run: bash packaging/macos/build-macos.sh
+        run: bash packaging/build-macos.sh
       - uses: actions/upload-artifact@v7
         with:
           name: release-macos

@@ -1763,7 +1763,7 @@ mod tests {
 
     #[test]
     fn recorded_faulty_mouse_trace_replays_identically() {
-        let csv = include_str!("../tests/traces/faulty-wheel-sample.csv");
+        let csv = include_str!("../tests/faulty-wheel-sample.csv");
         let mut f = ScrollFilter::new(false, 81, false);
         let mut now = 1000i64;
         let mut rows = 0;
