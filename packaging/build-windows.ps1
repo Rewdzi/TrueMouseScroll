@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $global:ProgressPreference = 'SilentlyContinue'
 
-$projectDirectory = $PSScriptRoot
+$projectDirectory = Split-Path -Parent $PSScriptRoot
 $manifestPath = Join-Path $projectDirectory 'Cargo.toml'
 $readmePath = Join-Path $projectDirectory 'README.md'
 $licensePath = Join-Path $projectDirectory 'LICENSE'
