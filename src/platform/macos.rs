@@ -390,11 +390,6 @@ unsafe fn msg0_isize(obj: Id, s: Sel) -> isize {
     f(obj, s)
 }
 
-unsafe fn msg1_id(obj: Id, s: Sel, a1: Id) -> Id {
-    let f: unsafe extern "C" fn(Id, Sel, Id) -> Id = transmute(objc_msgSend as *const ());
-    f(obj, s, a1)
-}
-
 unsafe fn msg1_id_void(obj: Id, s: Sel, a1: Id) {
     let f: unsafe extern "C" fn(Id, Sel, Id) = transmute(objc_msgSend as *const ());
     f(obj, s, a1)

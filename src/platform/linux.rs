@@ -161,9 +161,6 @@ fn create_virtual_clone(src: &Device) -> io::Result<VirtualDevice> {
     if let Some(keys) = src.supported_keys() {
         builder = builder.with_keys(keys)?;
     }
-    if let Some(msc) = src.supported_misc() {
-        builder = builder.with_misc_events(msc)?;
-    }
     builder.build()
 }
 
@@ -308,6 +305,9 @@ fn run_device_worker(path: PathBuf, mut dev: Device, cfg: LinuxConfig, active: A
                     let _ = guard.vdev.emit(&passthrough);
                     passthrough.clear();
                 }
+                continue;
+            }
+            if et == EventType::MISC {
                 continue;
             }
             if et == EventType::RELATIVE && ev.code() == RelativeAxisCode::REL_WHEEL_HI_RES.0 {
