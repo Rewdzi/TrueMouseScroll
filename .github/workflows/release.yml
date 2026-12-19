@@ -9,40 +9,92 @@ permissions:
   contents: write
 
 jobs:
-  release:
+  build-windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Build release assets
+      - name: Build Windows release assets
         shell: pwsh
         run: ./build.ps1
-      - name: Extract release notes from CHANGELOG.md
-        shell: pwsh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-windows
+          path: |
+            dist/TrueMouseScrollSetup.exe
+            dist/TrueMouseScroll-portable.zip
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build Linux release assets
+        shell: bash
+        run: bash packaging/linux/build-linux.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-linux
+          path: |
+            dist/TrueMouseScroll-linux-x86_64.tar.gz
+            dist/TrueMouseScroll-linux-x86_64.deb
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build macOS Universal release DMG
+        shell: bash
+        run: bash packaging/macos/build-macos.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-macos
+          path: |
+            dist/TrueMouseScroll-macos.dmg
+
+  publish:
+    needs: [build-windows, build-linux, build-macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Generate combined SHA256SUMS.txt
+        shell: bash
         run: |
-          $ver = "${{ github.ref_name }}".TrimStart('v')
-          $lines = Get-Content CHANGELOG.md
-          $inSection = $false
-          $notes = @()
-          foreach ($line in $lines) {
-            if ($line -match ("^##\s+" + [regex]::Escape($ver) + "(\s|$)")) {
-              $inSection = $true
-              continue
-            }
-            if ($inSection -and $line -match "^##\s+") { break }
-            if ($inSection) { $notes += $line }
-          }
-          $section = ($notes -join "`n").Trim()
-          if (-not $section) {
-            $section = "- Bug fixes and scroll-filtering improvements."
-          }
-          $body = "### What's Changed`n$section`n`n**Download:** ``TrueMouseScrollSetup.exe`` (starts with Windows and includes an uninstaller) or ``TrueMouseScroll-portable.zip`` (portable). Click the taskbar icon anytime to pause."
-          Set-Content -Path dist/release-notes.md -Value $body -Encoding utf8
+          cd release-assets
+          sha256sum TrueMouseScrollSetup.exe TrueMouseScroll-portable.zip TrueMouseScroll-macos.dmg TrueMouseScroll-linux-x86_64.tar.gz TrueMouseScroll-linux-x86_64.deb > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Extract release notes from CHANGELOG.md
+        shell: bash
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          SECTION="$(awk -v v="$VER" '
+            $0 ~ "^##[[:space:]]+" v "([[:space:]]|$)" { found=1; next }
+            found && /^##[[:space:]]+/ { exit }
+            found { print }
+          ' CHANGELOG.md | sed -e '1{/^[[:space:]]*$/d;}' -e '${/^[[:space:]]*$/d;}')"
+          if [[ -z "$SECTION" ]]; then
+            SECTION="- Bug fixes and scroll-filtering improvements."
+          fi
+          cat > release-notes.md <<EOF
+          ### What's Changed
+          ${SECTION}
+
+          **Downloads:**
+          - **Windows:** \`TrueMouseScrollSetup.exe\` (installer) or \`TrueMouseScroll-portable.zip\` (portable)
+          - **macOS (Universal Apple Silicon + Intel, Beta):** \`TrueMouseScroll-macos.dmg\`
+          - **Linux (Wayland & X11):** \`TrueMouseScroll-linux-x86_64.tar.gz\` (includes \`install.sh\`) or \`TrueMouseScroll-linux-x86_64.deb\`
+          EOF
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v3
         with:
           generate_release_notes: true
-          body_path: dist/release-notes.md
+          body_path: release-notes.md
           files: |
-            dist/TrueMouseScrollSetup.exe
-            dist/TrueMouseScroll-portable.zip
-            dist/SHA256SUMS.txt
+            release-assets/TrueMouseScrollSetup.exe
+            release-assets/TrueMouseScroll-portable.zip
+            release-assets/TrueMouseScroll-macos.dmg
+            release-assets/TrueMouseScroll-linux-x86_64.tar.gz
+            release-assets/TrueMouseScroll-linux-x86_64.deb
+            release-assets/SHA256SUMS.txt

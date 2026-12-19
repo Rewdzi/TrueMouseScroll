@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.2.0 - 2026-12-20
+
+- **Added native Linux support (Wayland & X11):**
+  - Built a native Rust `evdev` + `uinput` daemon sharing the exact `ScrollFilter` core, supporting automatic USB/Bluetooth mouse hot-plugging, paired `REL_WHEEL` + `REL_WHEEL_HI_RES` output, zero-copy cursor/button passthrough, and clean `SIGINT`/`SIGTERM` ungrab.
+  - Added both a universal Linux installer archive (`TrueMouseScroll-linux-x86_64.tar.gz` with `install.sh` / `uninstall.sh`) and a Debian/Ubuntu `.deb` package (`TrueMouseScroll-linux-x86_64.deb`) with `udev` rules and `systemd` auto-start.
+- **Added native macOS support (Apple Silicon & Intel Universal, Beta):**
+  - Built a native Rust `CGEventTap` + `NSStatusBar` menu bar app sharing the exact `ScrollFilter` core, automatically passing continuous Trackpad/Magic Mouse scrolling through untouched while filtering discrete faulty mouse wheels.
+  - Packaged as a Universal 2 `.app` bundle inside a drag-to-Applications DMG installer (`TrueMouseScroll-macos.dmg`) with zero extra dependencies or impact on Windows binary size/RAM.
+- **Multi-OS GitHub Actions CI & clickable OS download badges:**
+  - Upgraded Build and Release workflows to compile, test, and package native installers on Windows, Ubuntu Linux, and macOS runners automatically, and linked the Windows, macOS, and Linux README badges directly to each OS installer.
+
 ## 2.1.17 - 2026-12-20
 
 - **Faster crisp 4-tick direction switches (`300–319 ms`)**:

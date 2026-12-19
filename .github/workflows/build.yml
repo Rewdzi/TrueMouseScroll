@@ -5,14 +5,14 @@ on:
   pull_request:
 
 jobs:
-  build:
+  build-windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Build application and installer
+      - name: Build Windows app and installer
         shell: pwsh
         run: ./build.ps1
-      - name: Upload build artifacts
+      - name: Upload Windows artifacts
         uses: actions/upload-artifact@v7
         with:
           name: TrueMouseScroll-windows
@@ -20,3 +20,32 @@ jobs:
             dist/TrueMouseScrollSetup.exe
             dist/TrueMouseScroll-portable.zip
             dist/SHA256SUMS.txt
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build and test Linux package
+        shell: bash
+        run: bash packaging/linux/build-linux.sh
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: TrueMouseScroll-linux
+          path: |
+            dist/TrueMouseScroll-linux-x86_64.tar.gz
+            dist/TrueMouseScroll-linux-x86_64.deb
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build and test macOS Universal DMG
+        shell: bash
+        run: bash packaging/macos/build-macos.sh
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: TrueMouseScroll-macos
+          path: |
+            dist/TrueMouseScroll-macos.dmg

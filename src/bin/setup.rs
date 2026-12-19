@@ -1,5 +1,18 @@
-#![windows_subsystem = "windows"]
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
+#[cfg(not(windows))]
+fn main() {
+    eprintln!("TrueMouseScrollSetup is the Windows installer. Use install.sh on Linux or the .dmg on macOS.");
+    std::process::exit(1);
+}
+
+#[cfg(windows)]
+fn main() {
+    win_setup::main();
+}
+
+#[cfg(windows)]
+mod win_setup {
 use std::ffi::OsStr;
 use std::fs;
 use std::mem::{size_of, zeroed};
@@ -47,7 +60,7 @@ const PAYLOAD_LICENSE: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR")
 
 const PRODUCT_NAME: &str = "True Mouse Scroll";
 const FOLDER_NAME: &str = "TrueMouseScroll";
-const PRODUCT_VERSION: &str = "2.1.17";
+const PRODUCT_VERSION: &str = "2.2.0";
 const RUN_KEY_PATH: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const UNINSTALL_KEY_PATH: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\TrueMouseScroll";
 
@@ -80,7 +93,7 @@ fn msg_box(hwnd: HWND, text: &str, title: &str, flags: u32) -> i32 {
     unsafe { MessageBoxW(hwnd, t.as_ptr(), cap.as_ptr(), flags) }
 }
 
-fn main() {
+pub fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() >= 3 && args[1].eq_ignore_ascii_case("--cleanup") {
         cleanup_installation(&args[2]);
@@ -424,4 +437,5 @@ unsafe extern "system" fn setup_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, l
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
     }
+}
 }
