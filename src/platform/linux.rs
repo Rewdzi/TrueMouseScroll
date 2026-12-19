@@ -381,8 +381,8 @@ pub fn run() {
     };
 
     unsafe {
-        libc::signal(libc::SIGINT, handle_signal as libc::sighandler_t);
-        libc::signal(libc::SIGTERM, handle_signal as libc::sighandler_t);
+        libc::signal(libc::SIGINT, handle_signal as *const () as libc::sighandler_t);
+        libc::signal(libc::SIGTERM, handle_signal as *const () as libc::sighandler_t);
     }
 
     let active: Arc<Mutex<HashSet<PathBuf>>> = Arc::new(Mutex::new(HashSet::new()));
@@ -479,6 +479,7 @@ mod tests {
             let _ = f.process_wheel(-120, t);
             t += 20;
         }
+        let _ = f.drain_injections();
         let blocked = f.process_wheel(120, t);
         assert!(blocked);
         let emitted = f.drain_injections();
