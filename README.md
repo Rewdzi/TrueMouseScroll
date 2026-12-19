@@ -27,18 +27,6 @@ Fixes faulty scroll wheels caused by worn rotary encoders on Windows 10 and 11 (
   - **OFF (raw mouse):** 81.3% glitch-free finger swipes (542 glitched — nearly 1 in 5 went the wrong way) and 93.41% notch accuracy (902 wrong-way individual scroll notches).
   - **ON (True Mouse Scroll):** **98.1% glitch-free finger swipes** (2,847 / 2,901) and **99.26% notch accuracy** (110 wrong-way individual scroll notches) — **90% fewer glitched finger swipes** and **88% fewer wrong-way notches**.
 
-## True Mouse Scroll vs. Other Fixes
-
-| Feature | ![True Mouse Scroll](https://img.shields.io/badge/True_Mouse_Scroll-2ea043?style=flat-square) | Other Fixes |
-| :--- | :--- | :--- |
-| **Wrong-way glitches** | ✅ **Reverses glitches forward (`0 ms`)** | ❌ Stops or drops glitches (scroll freezes or stutters) |
-| **Scroll distance** | ✅ **Keeps distance consistent** (matches last 3 scrolls) | ❌ Short or uneven scrolls when glitches happen |
-| **Direction changes** | ✅ **Fast switching with no error lockups** | ⚠️ Fixed wait timers, false flips, or manual toggles |
-| **Slow reading** | ✅ **Zero delay while reading slowly** | ❌ Pauses or hesitates after short breaks |
-| **Built-in tools** | ✅ **Visual scroll tester & live log in tray** | ❌ None, or basic log only |
-| **Size & runtime** | ✅ **Native Rust (~300 KB, ~2 MB RAM)** | ⚠️ Needs .NET, Python, or AutoHotkey installed |
-| **Admin rights** | ✅ **Not required** (optional for admin apps) | ⚠️ Some require Admin / UAC prompt |
-
 ## Download
 
 - [**Installer (`TrueMouseScrollSetup.exe`)**](https://github.com/Rewdzi/TrueMouseScroll/releases/latest/download/TrueMouseScrollSetup.exe) — starts with Windows and includes an uninstaller.
