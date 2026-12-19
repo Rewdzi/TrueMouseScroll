@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.1.16 - 2026-12-20
+
+- **Fixed slow-reading wrong-direction flips and multi-swipe lockups**:
+  - Narrowed post-pause second probe tick capture from `55 ms` to `35 ms` (`PROBE_POST_PAUSE_SECOND_TICK_MAX_GAP_MS = 35 ms`), preventing slow `~50 ms` reading ticks followed by a single glitch from triggering a false direction reversal.
+  - Required crisp `<= 50 ms` inter-tick cadence on `R -> [65–120 ms] -> W -> W` expiry recovery (`RWW_EXPIRY_MAX_TICK_GAP_MS = 50 ms`), preventing slow `~63 ms` double-glitch bursts from flipping direction.
+  - Preserved `swipe_start_gap_ms` when re-entering pending inside a post-pause opposite swipe (`pending_first_gap_ms = since_prev_raw.max(swipe_start_gap_ms)`), fixing slow `> 100 ms` second ticks on intentional switches.
+- **Smart Slow-Reading Mode (`0 ms` lag on steady slow reading)**:
+  - Tracks clean inter-tick cadence (`recent_tick_gaps`, 12-tick window); when steady slow reading is detected (median `>= 35 ms` across `>= 4` samples and `>= 8` same-direction ticks in a row), raises the pause-probe threshold from `380 ms` to `700 ms`.
+  - Cuts slow-reading clean swipe median lag from `65 ms` down to `0 ms` (overall clean p90 from `29 ms` to `18 ms`, glitch median from `45 ms` to `0 ms`) while maintaining `99.20%` accuracy across all 16 real recordings (`2,713` swipes, `0` multi-swipe lockups, `0` wrong-direction top-ups).
+
 ## 2.1.15 - 2026-12-19
 
 - **Eliminated remaining 3-swipe direction lockups with zero added delay**:

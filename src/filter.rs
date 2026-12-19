@@ -36,9 +36,15 @@ pub const HOLD_CONFIRM_MS: i64 = 75;
 pub const POST_PAUSE_GUARD_MS: i64 = 105;
 pub const PROBE_GUARD_MS: i64 = 100;
 pub const PROBE_SECOND_TICK_MAX_GAP_MS: i64 = 75;
-pub const PROBE_POST_PAUSE_SECOND_TICK_MAX_GAP_MS: i64 = 55;
+pub const PROBE_POST_PAUSE_SECOND_TICK_MAX_GAP_MS: i64 = 35;
 pub const PROBE_TRIGGER_GAP_MS: i64 = 380;
+pub const SLOW_READING_PROBE_GAP_MS: i64 = 700;
+pub const SLOW_READING_TICK_MS: i64 = 35;
+pub const SLOW_READING_MIN_SAMPLES: usize = 4;
+pub const SLOW_READING_MIN_STREAK: usize = 8;
+pub const RECENT_TICK_GAPS_CAPACITY: usize = 12;
 pub const RWW_SWITCH_MIN_GAP_MS: i64 = 300;
+pub const RWW_EXPIRY_MAX_TICK_GAP_MS: i64 = 50;
 pub const SWIPE_GAP_MS: i64 = 150;
 pub const RESET_ZONE_MS: i64 = 600;
 pub const SWITCH_ZONE_MS: i64 = 450;
@@ -104,6 +110,7 @@ pub struct ScrollFilter {
     swipe_start_gap_ms: i64,
     last_raw_at: i64,
     recent_clean_swipes: VecDeque<usize>,
+    recent_tick_gaps: VecDeque<i64>,
     probe_items: Vec<ProbeItem>,
     probe_recovery_gap_ms: i64,
     pending: Vec<PendingItem>,
@@ -154,6 +161,7 @@ impl ScrollFilter {
             swipe_start_gap_ms: 0,
             last_raw_at: 0,
             recent_clean_swipes: VecDeque::with_capacity(RECENT_SWIPES_CAPACITY),
+            recent_tick_gaps: VecDeque::with_capacity(RECENT_TICK_GAPS_CAPACITY),
             probe_items: Vec::with_capacity(2),
             probe_recovery_gap_ms: 0,
             pending: Vec::with_capacity(5),
@@ -205,6 +213,7 @@ impl ScrollFilter {
         self.swipe_last_at = 0;
         self.swipe_start_gap_ms = 0;
         self.recent_clean_swipes.clear();
+        self.recent_tick_gaps.clear();
         self.clear_probe();
         self.injections.clear();
         self.clear_paced_topup();
@@ -374,6 +383,16 @@ impl ScrollFilter {
             now - self.last_raw_at
         };
         let is_new_swipe = self.swipe_last_at == 0 || now - self.swipe_last_at >= SWIPE_GAP_MS;
+        // Learn wheel notch cadence from clean same-direction ticks inside a swipe
+        if !is_new_swipe
+            && direction == self.last_accepted_dir
+            && (4..140).contains(&since_prev_raw)
+        {
+            if self.recent_tick_gaps.len() == RECENT_TICK_GAPS_CAPACITY {
+                self.recent_tick_gaps.pop_front();
+            }
+            self.recent_tick_gaps.push_back(since_prev_raw);
+        }
         if is_new_swipe {
             if self.swipe_last_at != 0 {
                 self.finalize_previous_swipe();
@@ -618,7 +637,8 @@ impl ScrollFilter {
                 }
             }
         } else if (self.last_accepted_dir == 0
-            || (direction == self.last_accepted_dir && since_prev_raw >= PROBE_TRIGGER_GAP_MS))
+            || (direction == self.last_accepted_dir
+                && since_prev_raw >= self.active_probe_trigger_gap_ms()))
             && self.pending.is_empty()
             && self.forward_convert_mode
         {
@@ -693,7 +713,11 @@ impl ScrollFilter {
                     self.flush_pending_on_expiry();
                 }
                 if self.pending.is_empty() {
-                    self.pending_first_gap_ms = since_prev_raw;
+                    self.pending_first_gap_ms = if !is_new_swipe && self.swipe_real_ticks == 0 {
+                        since_prev_raw.max(self.swipe_start_gap_ms)
+                    } else {
+                        since_prev_raw
+                    };
                     self.pending_max_gap_ms = 0;
                 } else {
                     let tick_gap = now - self.pending_at;
@@ -985,6 +1009,23 @@ impl ScrollFilter {
         self.probe_recovery_gap_ms = 0;
     }
 
+    fn is_slow_reading_cadence(&self) -> bool {
+        if self.recent_tick_gaps.len() < SLOW_READING_MIN_SAMPLES {
+            return false;
+        }
+        let mut sorted: Vec<i64> = self.recent_tick_gaps.iter().copied().collect();
+        sorted.sort_unstable();
+        sorted[sorted.len() / 2] >= SLOW_READING_TICK_MS
+    }
+
+    fn active_probe_trigger_gap_ms(&self) -> i64 {
+        if self.same_dir_streak >= SLOW_READING_MIN_STREAK && self.is_slow_reading_cadence() {
+            SLOW_READING_PROBE_GAP_MS
+        } else {
+            PROBE_TRIGGER_GAP_MS
+        }
+    }
+
     fn release_probe(&mut self) {
         if self.probe_items.is_empty() {
             return;
@@ -1067,10 +1108,11 @@ impl ScrollFilter {
             }
             self.cumulative_opposite_ticks = 0;
         } else {
-            // 1) Live-probe R -> [65..120ms] -> W -> W... expiry recovery (even if 2nd tick was > 35ms)
+            // 1) Live-probe R -> [65..120ms] -> W -> W... expiry recovery (only when 2nd tick is crisp <= 50ms)
             if self.forward_convert_mode
                 && had_probe_len == 1
                 && item_count >= 2
+                && max_gap <= RWW_EXPIRY_MAX_TICK_GAP_MS
                 && (RECOVERY_MIN_GAP_MS..=RECOVERY_MAX_GAP_MS).contains(&probe_rec_gap)
                 && self.swipe_start_gap_ms >= RWW_SWITCH_MIN_GAP_MS
             {
@@ -1101,10 +1143,11 @@ impl ScrollFilter {
                 self.release_probe();
             }
 
-            // 2) Already-released 1-tick R -> [65..120ms] -> W -> W... switch recovery
+            // 2) Already-released 1-tick R -> [65..120ms] -> W -> W... switch recovery (only when 2nd tick is crisp <= 50ms)
             if self.forward_convert_mode
                 && self.swipe_real_ticks == 1
                 && item_count >= 2
+                && max_gap <= RWW_EXPIRY_MAX_TICK_GAP_MS
                 && (RECOVERY_MIN_GAP_MS..=RECOVERY_MAX_GAP_MS).contains(&first_gap)
                 && self.swipe_start_gap_ms >= RWW_SWITCH_MIN_GAP_MS
             {
@@ -1589,10 +1632,10 @@ mod tests {
     fn mid_pause_646ms_wwr_probe_flips_both_leading_glitches() {
         let mut f = ScrollFilter::new(false, 1200, true);
         seed_confident_swipe(&mut f, 120, 100);
-        // Reproduces S36 in visual diag: 646ms gap, UP -> 49ms -> UP -> 75ms -> DN
+        // Fast double-tick leading glitch (< 35ms apart) after pause: UP -> 30ms -> UP -> 75ms -> DN
         assert!(f.process_wheel(120, 746));
-        assert!(f.process_wheel(120, 795));
-        assert!(!f.process_wheel(-120, 870));
+        assert!(f.process_wheel(120, 776));
+        assert!(!f.process_wheel(-120, 851));
         assert_eq!(f.drain_injections(), vec![-120, -120]);
     }
 
@@ -2119,5 +2162,70 @@ mod tests {
         f.resolve_expired(t3 + 560);
         assert_eq!(f.drain_injections(), vec![120, 120, 120]);
         assert!(!f.process_wheel(120, t3 + 760));
+    }
+
+    #[test]
+    fn slow_reading_single_and_double_glitches_never_flip_direction() {
+        let mut f = ScrollFilter::new(false, 1200, true);
+        // Reproduces S28-S29 (R - 51ms - R - 99ms - W) and S46 (R - 65ms - W - 63ms - W) in slow reading diag
+        let t1 = seed_clean_swipe(&mut f, 120, 1000, 5);
+        // S28: 51ms second same-dir tick releases probe immediately; lone 99ms opposite glitch must NOT flip to DOWN
+        assert!(f.process_wheel(120, t1 + 500));
+        assert!(!f.process_wheel(120, t1 + 551));
+        assert_eq!(f.drain_injections(), vec![120]);
+        assert!(f.process_wheel(-120, t1 + 650));
+        f.resolve_expired(t1 + 800);
+        assert_eq!(f.drain_injections(), vec![120]);
+
+        // S46: 65ms into slow 63ms-apart double glitch must NOT trigger RWW expiry reversal
+        assert!(f.process_wheel(120, t1 + 1500));
+        assert!(f.process_wheel(-120, t1 + 1565));
+        assert!(f.process_wheel(-120, t1 + 1628));
+        f.resolve_expired(t1 + 1800);
+        // Probe released + both slow glitches converted forward (all UP, zero DOWN flips!)
+        let em = f.drain_injections();
+        assert!(!em.is_empty());
+        assert!(em.iter().all(|&d| d > 0), "Expected all UP, got {:?}", em);
+    }
+
+    #[test]
+    fn slow_753ms_switch_preserves_swipe_start_gap_across_110ms_tick2() {
+        let mut f = ScrollFilter::new(false, 1200, true);
+        // Reproduces S52 in slow reading diag: 753ms pause, then slow UP switch (0ms, +110ms, +51ms)
+        let t = seed_clean_swipe(&mut f, -120, 1000, 5);
+        assert!(f.process_wheel(120, t + 753));
+        f.resolve_expired(t + 840); // >= 600ms reset zone: tick 1 expires silently (zero backward convert)
+        assert!(f.drain_injections().is_empty());
+        // Tick 2 at +110ms preserves swipe_start_gap_ms=753ms (must NOT instant-convert backwards)
+        assert!(f.process_wheel(120, t + 863));
+        assert!(f.drain_injections().is_empty());
+        // Tick 3 at +51ms reverses cleanly UP with zero wrong-way ticks!
+        assert!(!f.process_wheel(120, t + 914));
+        assert_eq!(f.drain_injections(), vec![120]);
+    }
+
+    #[test]
+    fn slow_reading_cadence_skips_mid_pause_probe_for_zero_lag() {
+        let mut f = ScrollFilter::new(false, 1200, true);
+        // Seed steady slow reading: 2 slow clean swipes (50ms inter-tick gaps, >= 8 same-dir streak)
+        let mut t = 1000;
+        for _ in 0..5 {
+            let _ = f.process_wheel(-120, t);
+            t += 55;
+        }
+        f.resolve_expired(t + 150);
+        let _ = f.drain_injections();
+        t += 220;
+        for _ in 0..5 {
+            let _ = f.process_wheel(-120, t);
+            t += 55;
+        }
+        f.resolve_expired(t + 150);
+        let _ = f.drain_injections();
+        let last_t = t - 55;
+        // 500ms reading pause (between 380ms and 700ms): passes IMMEDIATELY with 0ms lag!
+        assert!(!f.process_wheel(-120, last_t + 500));
+        // Real >= 700ms pause still activates swipe-start probe
+        assert!(f.process_wheel(-120, last_t + 1250));
     }
 }
