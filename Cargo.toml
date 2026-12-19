@@ -2,7 +2,7 @@
 name = "true-mouse-scroll"
 version = "2.2.0"
 edition = "2021"
-description = "Stops a worn mouse wheel from randomly scrolling the wrong way."
+description = "Stops a faulty mouse wheel from randomly scrolling the wrong direction."
 license = "MIT"
 authors = ["Rewdzi"]
 repository = "https://github.com/Rewdzi/TrueMouseScroll"

@@ -10,7 +10,7 @@
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-green.svg"></a>
 </p>
 
-**Stops a worn mouse wheel from randomly scrolling the wrong way.**
+**Stops a faulty mouse wheel from randomly scrolling the wrong direction.**
 
 <p align="center">
   <img src="assets/demo.gif" width="880" alt="Before and after comparison showing a worn mouse wheel jumping up on the left versus True Mouse Scroll keeping downward scrolling smooth on the right">
