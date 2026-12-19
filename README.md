@@ -14,28 +14,30 @@
   <img src="assets/demo.gif" width="880" alt="Before and after comparison showing a worn mouse wheel jumping up on the left versus True Mouse Scroll keeping downward scrolling smooth on the right">
 </p>
 
-Fixes erratic scroll wheels caused by worn rotary encoders on Windows 10 and 11 (common on Logitech, Razer, Corsair, SteelSeries, and other mice). Instead of just deleting glitch ticks and making pages stall, True Mouse Scroll flips wrong-direction glitches forward into the direction you are actually scrolling.
+Fixes faulty scroll wheels caused by worn rotary encoders on Windows 10 and 11 (common on Logitech, Razer, Corsair, SteelSeries, and other mice). Flips wrong-way glitches forward into the intended scroll direction instead of halting your scroll.
 
 ## Features & Fixes
 
-- **Flips wrong-direction glitches forward (`0 ms` delay):** Most scroll fixes simply drop reverse ticks, causing pauses and missed lines. True Mouse Scroll converts mid-scroll glitch ticks straight into your intended direction immediately (with an optional block-only mode).
-- **Consistent swipe distance:** When a worn encoder drops notches or misfires mid-flick, True Mouse Scroll tracks your recent clean swipe distance and smoothly tops up short glitched swipes so every flick travels a natural distance — while automatically skipping tiny 1–2 notch reading nudges and cancelling the instant you scroll again.
-- **Multi-tick glitch burst & phase-recovery protection:** Handles 2–4 tick reverse glitch bursts and worn-encoder startup/post-pause phase slips (where a wheel fires 1–2 wrong ticks before catching) without flipping your scroll direction backwards.
-- **Fast direction switches with zero lockups:** Recognizes intentional direction changes immediately (crisp 3-tick, 4-tick, and 5-tick inline switches plus multi-swipe tracking), so reversing direction feels responsive instead of staying trapped in the old direction.
-- **Smart Slow-Reading Mode:** Automatically detects steady slow reading and skips unnecessary mid-pause holds up to `700 ms`, keeping slow page reading instant (`0 ms` delay) while still guarding longer pauses.
-- **Built-in Visual Scroll Tester & Live Scroll Log:** Test your wheel directly from the taskbar icon with an interactive visual scroll tester (F1/F2 intent tracking, wrong-way flash detection, and CSV recording) plus a real-time scroll event log.
-- **Native Rust, ultra-lightweight, no dependencies:** Single ~300 KB native Windows executable using ~2 MB RAM — no AutoHotkey, Python, or .NET runtime required, no admin prompt needed for normal apps, zero telemetry, automatic hook recovery after sleep or lock screens, and manual-only update checks.
-- **Verified on real failing hardware:** Tuned and regression-tested across 17 real-world worn-encoder recordings (2,901 swipes, 14,700+ ticks) with **99.26% intended-direction accuracy**, zero wrong-direction top-ups, and 100% up/down symmetry.
+- **Fixes wrong-way scrolls with `0 ms` delay:** Flips glitches into the intended scroll direction instead of halting the scroll, so pages never freeze or stutter.
+- **Keeps scroll distance consistent:** When a faulty scroll wheel glitches mid-scroll, it fills in the missing distance automatically without overshooting tiny scrolls.
+- **Stops repeated wrong-way glitches:** Catches several wrong-way glitches in a row — even right at the start of a scroll — without flipping your direction.
+- **Fast direction changes with no lockups:** Switches smoothly when you deliberately scroll the other way instead of trapping you in the old direction.
+- **Zero delay while reading slowly:** Adapts to slow reading so every scroll moves the page immediately instead of hesitating after short pauses.
+- **Built-in visual scroll tester and live log:** Test your wheel in real time and see how many glitches were fixed right from the taskbar icon.
+- **Native Rust (~300 KB, ~2 MB RAM):** Standalone Windows app with no AutoHotkey, Python, or .NET needed, no admin required for normal apps, zero tracking, and no update nags.
+- **Proven on a real faulty scroll wheel (before vs. after):** Tested across 17 real recordings (2,901 finger swipes, 14,700+ individual scroll notches):
+  - **Before:** 81.3% clean finger swipes (542 glitched — nearly 1 in 5 went the wrong way; 902 wrong-way notches).
+  - **After:** **98.1% clean finger swipes** (2,847 / 2,901) and **99.26% accuracy** (110 wrong-way notches) — **90% fewer glitched finger swipes**.
 
 ## Compared to Other Windows Scroll Wheel Fixes
 
 | Capability | True Mouse Scroll | Block-Only Tray Fixes *(e.g. ScrollRevive, scroll-fix)* | AutoHotkey Scripts *(e.g. scroll-wheel-debouncer)* | Python / Admin Hook Tools *(e.g. WheelScrollFixer)* |
 | :--- | :--- | :--- | :--- | :--- |
-| **Glitch handling** | **Flips wrong ticks forward (`0 ms`)** or blocks | Drops/blocks ticks (pages stutter or stall) | Drops ticks or requires manual direction-lock toggle | Drops ticks (fixed/strict window) |
-| **Restores lost swipe distance** | **Yes** (adaptive rolling pace top-ups) | No | No | No |
-| **Multi-tick burst & phase-slip recovery** | **Yes** (2–4 tick bursts & leading-glitch recovery) | Basic single/2-tick reversal | Phantom burst filter / 130 ms sleep | `< 50 ms` check / start check |
-| **Smart Slow-Reading Mode (`0 ms`)** | **Yes** | No | No | No |
-| **Built-in Visual Scroll Tester & Live Log** | **Both built into tray** | Log only or none | None | Settings UI only |
+| **Glitch handling** | **Flips glitches forward (`0 ms`)** | Halts/drops glitches (pages stall or stutter) | Drops glitches or uses a manual direction-lock toggle | Halts/drops glitches |
+| **Keeps scroll distance consistent** | **Yes** (fills in missing distance automatically) | No | No | No |
+| **Stops repeated wrong-way glitches** | **Yes** (even at the start of a scroll) | Basic 1–2 glitch handling | Phantom filter / 130 ms sleep | `< 50 ms` check / start check |
+| **Zero delay while reading slowly** | **Yes** | No | No | No |
+| **Visual scroll tester & live log** | **Both built into tray** | Log only or none | None | Settings UI only |
 | **Runtime & footprint** | **Native Rust (~300 KB, ~2 MB RAM)** | .NET / compiled binary | Requires AutoHotkey v2 | Python / standalone bundle |
 | **Admin rights required** | **No** (optional for admin apps) | No | No | Yes (UAC prompt) |
 
