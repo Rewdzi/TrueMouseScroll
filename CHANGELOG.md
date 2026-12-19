@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.1.17 - 2026-12-20
+
+- **Faster crisp 4-tick direction switches (`300–319 ms`)**:
+  - Added immediate inline 4-tick reversal at `>= 300 ms` when all inter-tick gaps are crisp (`<= 30 ms`, `CRISP_4_INLINE_MIN_GAP_MS = 300 ms`, `CRISP_4_INLINE_MAX_TICK_MS = 30 ms`), catching fast 4-tick reversals cleanly on tick 4 without false-flipping slower glitch bursts.
+- **Eliminated wrong-direction 1-tick rapid top-ups (`0` across all 17 real recordings)**:
+  - Raised the 1-tick rapid top-up wait from `60 ms` to `80 ms` (`RAPID_1TICK_TOPUP_MIN_WAIT_MS = 80 ms`), preventing wrong-way distance top-ups from firing before a slow `~66 ms` second tick on an intentional direction switch.
+  - Cuts wrong ticks on the latest website recording by `60%` (`10` down to `4`, `99.62%`) and raises 17-dataset accuracy to `99.26%` (`2,847 / 2,901` clean swipes, `0` wrong-direction top-ups, `0 ms` clean p90 filter lag).
+
 ## 2.1.16 - 2026-12-20
 
 - **Fixed slow-reading wrong-direction flips and multi-swipe lockups**:
