@@ -16,14 +16,32 @@ jobs:
       - name: Build release assets
         shell: pwsh
         run: ./build.ps1
+      - name: Extract release notes from CHANGELOG.md
+        shell: pwsh
+        run: |
+          $ver = "${{ github.ref_name }}".TrimStart('v')
+          $lines = Get-Content CHANGELOG.md
+          $inSection = $false
+          $notes = @()
+          foreach ($line in $lines) {
+            if ($line -match ("^##\s+" + [regex]::Escape($ver) + "(\s|$)")) {
+              $inSection = $true
+              continue
+            }
+            if ($inSection -and $line -match "^##\s+") { break }
+            if ($inSection) { $notes += $line }
+          }
+          $section = ($notes -join "`n").Trim()
+          if (-not $section) {
+            $section = "- Bug fixes and scroll-filtering improvements."
+          }
+          $body = "### What's Changed`n$section`n`n**Download:** ``TrueMouseScrollSetup.exe`` (starts with Windows and includes an uninstaller) or ``TrueMouseScroll-portable.zip`` (portable). Click the taskbar icon anytime to pause."
+          Set-Content -Path dist/release-notes.md -Value $body -Encoding utf8
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v3
         with:
           generate_release_notes: true
-          body: |
-            Stops a worn Windows mouse wheel from randomly scrolling the wrong way.
-
-            **Recommended:** download `TrueMouseScrollSetup.exe` (starts with Windows and includes a normal uninstaller), or `TrueMouseScroll-portable.zip` for a portable copy. Easy one-click pause from the taskbar button.
+          body_path: dist/release-notes.md
           files: |
             dist/TrueMouseScrollSetup.exe
             dist/TrueMouseScroll-portable.zip
