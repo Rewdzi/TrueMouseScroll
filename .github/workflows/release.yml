@@ -80,11 +80,6 @@ jobs:
           cat > release-notes.md <<EOF
           ### What's Changed
           ${SECTION}
-
-          **Downloads:**
-          - **Windows:** \`TrueMouseScrollSetup.exe\` (installer) or \`TrueMouseScroll-portable.zip\` (portable)
-          - **macOS (Universal Apple Silicon + Intel, Beta):** \`TrueMouseScroll-macos.dmg\`
-          - **Linux (Wayland & X11):** \`TrueMouseScroll-linux-x86_64.tar.gz\` (includes \`install.sh\`) or \`TrueMouseScroll-linux-x86_64.deb\`
           EOF
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v3
