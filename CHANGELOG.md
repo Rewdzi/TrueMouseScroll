@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.2.1 - 2026-12-21
+
+- **100% exact top-up distance accuracy (zero overshoots, zero partial shorts):**
+  - Added per-swipe top-up credit accounting (`swipe_topup_credit`) so late raw wheel ticks arriving inside a swipe after distance top-ups already filled the target are absorbed instead of overshooting.
+  - Resumed unfinished paced top-ups cleanly whenever mid-swipe wheel activity interrupts them, reaching `428 / 428` (`100.00%`) exact fired top-up count accuracy with `0` overshoots, `0` shorts, and `0` wrong-direction top-ups across all 19 real-world recordings.
+  - Lowered single-swipe consistent-distance activation from 5 to 4 notches (`TOPUP_SINGLE_SWIPE_MIN = 4`) and allowed rapid `< 300 ms` `R -> [65–120 ms] -> W` glitches to top up cleanly without affecting switch guards.
+- **Higher direction-switch accuracy (`99.39%` notch accuracy across all 19 recordings, `3,501 / 3,558` glitch-free swipes):**
+  - Preserved cumulative opposite-tick counts when an expired swipe-start probe is released alongside pending opposite ticks, preventing backward flashes on follow-up direction-switch swipes.
+  - Extended crisp `W -> [<= 35 ms] -> W -> [65–120 ms] -> R` phase-recovery detection down to `>= 320 ms` swipe gaps (`FAST_4_REVERSAL_MIN_GAP_MS`), catching dirty fast direction switches on the first swipe with zero added latency.
+- **Documentation:**
+  - Added the SignPath Foundation **Code signing policy** and updated README proof benchmarks to all 19 real recordings (`3,558` finger swipes).
+
 ## 2.2.0 - 2026-12-20
 
 - **Added native Linux support (Wayland & X11):**

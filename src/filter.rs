@@ -12,7 +12,7 @@ pub const FAST_4_REVERSAL_MIN_GAP_MS: i64 = 320;
 pub const INSTANT_RAPID_MAX_GAP_MS: i64 = 280;
 pub const TOPUP_MAX_GAP_MS: i64 = 450;
 pub const TOPUP_MIN_MEDIAN: usize = 4;
-pub const TOPUP_SINGLE_SWIPE_MIN: usize = 5;
+pub const TOPUP_SINGLE_SWIPE_MIN: usize = 4;
 pub const TOPUP_MAX_TARGET: usize = 6;
 pub const TOPUP_IDLE_MS: i64 = 30;
 pub const TOPUP_PACE_MS: i64 = 4;
@@ -102,6 +102,8 @@ pub struct ScrollFilter {
     swipe_had_glitch: bool,
     swipe_topup_done: bool,
     swipe_topup_emitted: bool,
+    swipe_topup_credit: usize,
+    swipe_second_tick_gap_ms: i64,
     swipe_was_rapid_reversal: bool,
     swipe_opp_ticks: usize,
     swipe_opp_dir: i32,
@@ -153,6 +155,8 @@ impl ScrollFilter {
             swipe_had_glitch: false,
             swipe_topup_done: false,
             swipe_topup_emitted: false,
+            swipe_topup_credit: 0,
+            swipe_second_tick_gap_ms: i64::MAX,
             swipe_was_rapid_reversal: false,
             swipe_opp_ticks: 0,
             swipe_opp_dir: 0,
@@ -206,6 +210,8 @@ impl ScrollFilter {
         self.swipe_had_glitch = false;
         self.swipe_topup_done = false;
         self.swipe_topup_emitted = false;
+        self.swipe_topup_credit = 0;
+        self.swipe_second_tick_gap_ms = i64::MAX;
         self.swipe_was_rapid_reversal = false;
         self.swipe_opp_ticks = 0;
         self.swipe_opp_dir = 0;
@@ -238,6 +244,8 @@ impl ScrollFilter {
         self.clear_paced_topup();
         self.swipe_topup_done = true;
         self.swipe_topup_emitted = false;
+        self.swipe_topup_credit = 0;
+        self.swipe_second_tick_gap_ms = i64::MAX;
         self.clear_pending();
     }
 
@@ -270,6 +278,7 @@ impl ScrollFilter {
             && self.swipe_had_glitch
             && !self.swipe_topup_done
             && !(self.swipe_real_ticks == 0
+                && !self.swipe_topup_emitted
                 && (self.swipe_opp_ticks >= 3 || self.cum_prior_at_swipe_start > 0))
             && self.pending.is_empty()
             && self.probe_items.is_empty()
@@ -361,6 +370,7 @@ impl ScrollFilter {
             if let Some(delta) = self.paced_topup.pop_front() {
                 self.injections.push_back(delta);
                 self.swipe_emitted_ticks += 1;
+                self.swipe_topup_credit += 1;
                 self.total_distance_topups += 1;
                 self.swipe_topup_emitted = true;
                 self.next_topup_at += TOPUP_PACE_MS;
@@ -407,6 +417,8 @@ impl ScrollFilter {
             self.swipe_had_glitch = false;
             self.swipe_topup_done = false;
             self.swipe_topup_emitted = false;
+            self.swipe_topup_credit = 0;
+            self.swipe_second_tick_gap_ms = i64::MAX;
             self.swipe_was_rapid_reversal = false;
             self.swipe_opp_ticks = 0;
             self.swipe_opp_dir = 0;
@@ -664,17 +676,28 @@ impl ScrollFilter {
             } else if self.swipe_had_glitch {
                 self.cumulative_opposite_ticks = 0;
             }
-            ev.outcome = "accepted: continuing".to_string();
+            if self.swipe_real_ticks == 1 {
+                self.swipe_second_tick_gap_ms = since_prev_raw;
+            }
             self.accept_direction(direction, now, 1, false);
             self.swipe_real_ticks += 1;
-            self.swipe_emitted_ticks += 1;
+            if self.swipe_topup_credit > 0 {
+                self.swipe_topup_credit -= 1;
+                ev.outcome = "ABSORBED: covered by distance top-up".to_string();
+                block = true;
+            } else {
+                ev.outcome = "accepted: continuing".to_string();
+                self.swipe_emitted_ticks += 1;
+            }
         } else if self.pending.is_empty()
             && self.forward_convert_mode
-            && self.swipe_start_gap_ms >= RECOVERY_AFTER_PAUSE_MS
             && self.swipe_real_ticks == 2
+            && (self.swipe_start_gap_ms >= RECOVERY_AFTER_PAUSE_MS
+                || (self.swipe_start_gap_ms >= FAST_4_REVERSAL_MIN_GAP_MS
+                    && self.swipe_second_tick_gap_ms <= TIGHT_SECOND_TICK_MS))
             && (RECOVERY_MIN_GAP_MS..=RECOVERY_MAX_GAP_MS).contains(&since_prev_raw)
         {
-            // Post-pause WWR encoder phase-recovery: 2 old-dir ticks then 65-120 ms gap into new-dir tick
+            // WWR encoder phase-recovery: 2 old-dir ticks then 65-120 ms gap into new-dir tick
             ev.outcome = "accepted: post-pause WWR recovery".to_string();
             self.total_sustained_reversals += 1;
             self.accept_direction(direction, now, CONFIDENCE_TICKS, true);
@@ -825,13 +848,18 @@ impl ScrollFilter {
                     && self.forward_convert_mode
                     && self.last_accepted_dir != 0
                 {
-                    self.injections
-                        .push_back(self.last_accepted_dir * delta.abs());
-                    self.swipe_emitted_ticks += 1;
+                    if self.swipe_topup_credit > 0 {
+                        self.swipe_topup_credit -= 1;
+                        ev.outcome = format!("ABSORBED: covered by distance top-up (1/{})", required_ticks);
+                    } else {
+                        self.injections
+                            .push_back(self.last_accepted_dir * delta.abs());
+                        self.swipe_emitted_ticks += 1;
+                        self.total_converted += 1;
+                        ev.outcome = format!("CONVERTED: instant forward (1/{})", required_ticks);
+                    }
                     self.swipe_had_glitch = true;
                     ev.instant_converted = true;
-                    self.total_converted += 1;
-                    ev.outcome = format!("CONVERTED: instant forward (1/{})", required_ticks);
                     self.total_blocked += 1;
                     block = true;
                     self.pending.push(PendingItem {
@@ -966,7 +994,7 @@ impl ScrollFilter {
     }
 
     fn clear_paced_topup(&mut self) {
-        if !self.paced_topup.is_empty() && !self.swipe_topup_emitted {
+        if !self.paced_topup.is_empty() {
             self.swipe_topup_done = false;
         }
         self.paced_topup.clear();
@@ -1071,6 +1099,8 @@ impl ScrollFilter {
             self.dir_confidence_ticks = ticks;
             self.same_dir_streak = ticks;
             self.cumulative_opposite_ticks = 0;
+            self.swipe_topup_credit = 0;
+            self.swipe_second_tick_gap_ms = i64::MAX;
             self.recent_clean_swipes.clear();
         }
         self.last_accepted_at = now;
@@ -1151,7 +1181,10 @@ impl ScrollFilter {
             }
 
             if !self.probe_items.is_empty() {
+                let saved_cum = self.cumulative_opposite_ticks;
                 self.release_probe();
+                // Releasing an expired probe while flushing pending opposite ticks must not wipe their cumulative debt
+                self.cumulative_opposite_ticks = saved_cum;
             }
 
             // 2) Already-released 1-tick R -> [65..120ms] -> W -> W... switch recovery (only when 2nd tick is crisp <= 50ms)
@@ -1230,10 +1263,14 @@ impl ScrollFilter {
                                 || item_count < CUMULATIVE_INLINE_MIN_TICKS))
                         || (item_count <= 2 && self.swipe_real_ticks > 0)
                     {
-                        self.injections
-                            .push_back(self.last_accepted_dir * item.delta.abs());
-                        self.total_converted += 1;
-                        self.swipe_emitted_ticks += 1;
+                        if self.swipe_topup_credit > 0 {
+                            self.swipe_topup_credit -= 1;
+                        } else {
+                            self.injections
+                                .push_back(self.last_accepted_dir * item.delta.abs());
+                            self.total_converted += 1;
+                            self.swipe_emitted_ticks += 1;
+                        }
                         converted_any = true;
                     }
                 } else {
@@ -1286,6 +1323,7 @@ impl ScrollFilter {
         }
         let no_topup_heavy_opp = !confirmed_by_return
             && self.swipe_real_ticks == 0
+            && !self.swipe_topup_emitted
             && (item_count >= 3 || self.swipe_opp_ticks >= 3 || self.cum_prior_at_swipe_start > 0);
         let rapid_1tick_min_start = if !confirmed_by_return
             && item_count == 1
@@ -1299,7 +1337,9 @@ impl ScrollFilter {
         let expiry_time = self.pending_at + self.active_hold_limit_ms();
         self.clear_pending();
         if !confirmed_by_return && converted_any {
-            if ambiguous_wr_recovery || no_topup_heavy_opp {
+            if (ambiguous_wr_recovery && self.swipe_start_gap_ms >= RWW_SWITCH_MIN_GAP_MS)
+                || no_topup_heavy_opp
+            {
                 self.swipe_topup_done = true;
             } else {
                 self.maybe_schedule_topup(expiry_time, rapid_1tick_min_start);
@@ -1908,7 +1948,8 @@ mod tests {
         assert_eq!(f.drain_injections(), vec![-120]);
         assert_eq!(f.total_distance_topups, 0);
 
-        // Fresh 6-tick pace followed by mid-top-up interruption cancels remaining paced ticks immediately
+        // Fresh 6-tick pace followed by a mid-swipe late real tick absorbs credit without overshooting,
+        // then resumes the remaining top-up ticks cleanly up to exact target 6 after idle
         let t4 = seed_clean_swipe(&mut f, -120, t3 + 1100, 6);
         let t5 = seed_clean_swipe(&mut f, -120, t4 + 250, 6);
         assert!(f.process_wheel(120, t5 + 240));
@@ -1916,13 +1957,14 @@ mod tests {
         f.resolve_expired(t5 + 285); // 45ms expiry schedules 5 paced ticks starting at +80ms (t5 + 320)
         assert!(f.drain_injections().is_empty());
         f.resolve_expired(t5 + 320);
-        assert_eq!(f.drain_injections(), vec![-120]); // 1 paced tick delivered at +80ms
-        // User scrolls again before the remaining 4 paced ticks fire -> cancels them cleanly
-        assert!(!f.process_wheel(-120, t5 + 322));
+        assert_eq!(f.drain_injections(), vec![-120]); // 1 paced tick delivered at +80ms (total 2, credit 1)
+        // Late real tick inside same swipe consumes the 1 top-up credit (zero overshoot) and pauses pending top-ups
+        assert!(f.process_wheel(-120, t5 + 322));
         assert!(f.drain_injections().is_empty());
+        // After 30ms idle, the remaining 4 top-up ticks finish cleanly to exact target 6 (2 + 4 = 6)
         f.resolve_expired(t5 + 500);
-        assert!(f.drain_injections().is_empty());
-        assert_eq!(f.total_distance_topups, 1);
+        assert_eq!(f.drain_injections(), vec![-120, -120, -120, -120]);
+        assert_eq!(f.total_distance_topups, 5);
         assert_eq!(f.next_hold_wait_ms(t5 + 500), None);
     }
 
@@ -2123,30 +2165,18 @@ mod tests {
     }
 
     #[test]
-    fn wwr_and_consecutive_281ms_opposite_swipes_flip_without_3swipe_lockup() {
+    fn wwr_348ms_crisp_switch_flips_on_first_swipe_with_zero_wrong_topups() {
         let mut f = ScrollFilter::new(false, 1200, true);
-        // Reproduces S37->S38->S39 in v2114_web_diag: WWR (1R) + 281ms (2R) + 280ms (3R) must flip on S39 with 0 wrong top-ups
+        // Reproduces S37->S38 in v2114_web_diag: 348ms gap W -> 32ms -> W -> 70ms -> R flips on swipe 1!
         let t1 = seed_clean_swipe(&mut f, 120, 1000, 5);
         let t2 = seed_clean_swipe(&mut f, 120, t1 + 250, 5);
-        // S37: W -> 32ms -> W -> 70ms -> R
         assert!(!f.process_wheel(120, t2 + 348));
-        assert!(!f.process_wheel(120, t2 + 380));
-        assert!(f.process_wheel(-120, t2 + 450));
-        f.resolve_expired(t2 + 600);
-        assert_eq!(f.drain_injections(), vec![120]); // no top-up, cum=1 preserved!
-        // S38: 281ms later, 2 DOWN ticks -> cum=3 preserved, zero wrong top-ups
-        assert!(f.process_wheel(-120, t2 + 731));
-        f.resolve_expired(t2 + 785);
-        assert_eq!(f.drain_injections(), vec![120]);
-        assert!(f.process_wheel(-120, t2 + 789));
-        f.resolve_expired(t2 + 950);
-        assert_eq!(f.drain_injections(), vec![120]);
-        assert_eq!(f.total_distance_topups, 0);
-        // S39: 280ms later, 3 DOWN ticks -> cum hits 6 and flips immediately inline!
-        assert!(f.process_wheel(-120, t2 + 1069));
-        assert!(f.process_wheel(-120, t2 + 1087));
-        assert!(!f.process_wheel(-120, t2 + 1100));
-        assert_eq!(f.drain_injections(), vec![-120, -120]);
+        assert!(!f.process_wheel(120, t2 + 380)); // 32ms <= 35ms crisp 2nd tick
+        assert!(!f.process_wheel(-120, t2 + 450)); // +70ms recovery tick flips DOWN immediately!
+        assert_eq!(f.total_sustained_reversals, 1);
+        // S38: 281ms later, 2 DOWN ticks pass through cleanly with zero wrong ticks
+        assert!(!f.process_wheel(-120, t2 + 731));
+        assert!(!f.process_wheel(-120, t2 + 789));
         assert_eq!(f.total_distance_topups, 0);
     }
 
@@ -2270,5 +2300,59 @@ mod tests {
         assert!(!f.process_wheel(-120, t2 + 429));
         assert_eq!(f.drain_injections(), vec![-120, -120, -120]);
         assert_eq!(f.total_distance_topups, 0);
+    }
+
+    #[test]
+    fn expired_live_probe_preserves_cumulative_opposite_tick_for_next_swipe() {
+        let mut f = ScrollFilter::new(false, 1200, true);
+        // Reproduces S229 -> S230 in live v2.2.0 web diag:
+        // 558ms pause probe W(UP) -> 69ms -> R(DOWN) expires; releasing probe must NOT wipe cum=1!
+        let t = seed_clean_swipe(&mut f, 120, 1000, 5);
+        assert!(f.process_wheel(120, t + 558));
+        assert!(f.process_wheel(-120, t + 627));
+        f.resolve_expired(t + 760);
+        assert_eq!(f.drain_injections(), vec![120, 120]);
+        // S230: 251ms later, real DOWN swipe must NOT backward-convert tick 1 to UP!
+        assert!(f.process_wheel(-120, t + 878));
+        assert!(f.drain_injections().is_empty());
+    }
+
+    #[test]
+    fn topup_credit_prevents_overshoot_when_late_real_ticks_arrive_in_same_swipe() {
+        let mut f = ScrollFilter::new(false, 1200, true);
+        // Reproduces v2113 S145: target 4, W-2-W expires and tops up +2, then 3 late real R ticks arrive
+        let t1 = seed_clean_swipe(&mut f, -120, 1000, 4);
+        // Single 4-tick clean swipe immediately arms target = 4
+        assert_eq!(f.topup_target(), None); // not yet finalized until next swipe starts
+        assert!(f.process_wheel(120, t1 + 269)); // instant-converted (emitted 1)
+        assert_eq!(f.topup_target(), Some(4));
+        assert_eq!(f.drain_injections(), vec![-120]);
+        assert!(f.process_wheel(120, t1 + 271)); // held 2nd glitch
+        f.resolve_expired(t1 + 324); // converts 2nd + fires 2 paced top-ups (total 4, credit = 2)
+        assert_eq!(f.drain_injections(), vec![-120, -120, -120]);
+        // Two late real ticks at +70ms and +81ms are absorbed by credit (no overshoot above 4!)
+        assert!(f.process_wheel(-120, t1 + 341));
+        assert!(f.process_wheel(-120, t1 + 352));
+        // 5th raw tick passes through (matching user's actual 5-notch raw swipe, zero overshoot!)
+        assert!(!f.process_wheel(-120, t1 + 360));
+        assert!(f.drain_injections().is_empty());
+    }
+
+    #[test]
+    fn interrupted_partial_topup_resumes_to_exact_target_after_late_3rd_glitch() {
+        let mut f = ScrollFilter::new(false, 1200, true);
+        // Reproduces v215 S237: target 5, W-14-W tops up +2, 3rd W arrives at +55ms, credit absorbs it, remaining +1 finishes
+        let t1 = seed_clean_swipe(&mut f, -120, 1000, 5);
+        let t2 = seed_clean_swipe(&mut f, -120, t1 + 250, 5);
+        assert!(f.process_wheel(120, t2 + 314));
+        assert!(f.process_wheel(120, t2 + 328));
+        f.resolve_expired(t2 + 381); // 2 converted + 2 paced top-ups delivered (4 total, 1 left)
+        assert_eq!(f.drain_injections(), vec![-120, -120, -120, -120]);
+        // 3rd glitch arrives at +55ms (t2 + 383), interrupting the final top-up tick
+        assert!(f.process_wheel(120, t2 + 383));
+        f.resolve_expired(t2 + 500); // 3rd glitch absorbed by credit, final +1 top-up completes exact target 5!
+        assert_eq!(f.drain_injections(), vec![-120]);
+        assert_eq!(f.total_distance_topups, 3);
+        assert_eq!(f.next_hold_wait_ms(t2 + 500), None);
     }
 }

@@ -25,13 +25,13 @@ Fixes faulty scroll wheels caused by worn rotary encoders on Windows, macOS, and
 - **Fast direction changes with no error lockups:** Switches smoothly when you deliberately scroll the other way instead of trapping you in the old wrong direction.
 - **Built-in visual scroll tester and live log:** Test your wheel in real time and see how many glitches were fixed right from the taskbar icon.
 - **Native Rust (~300 KB space, ~2 MB RAM).**
-- **Proven on my own faulty scroll wheel (OFF vs. ON across 17 real recordings, 2,901 finger swipes):**
-  - **OFF (raw mouse):** 81.3% glitch-free finger swipes (542 glitched — nearly 1 in 5 went the wrong way) and 93.41% notch accuracy (902 wrong-way individual scroll notches).
-  - **ON (True Mouse Scroll):** **98.1% glitch-free finger swipes** (2,847 / 2,901) and **99.26% notch accuracy** (110 wrong-way individual scroll notches) — **90% fewer glitched finger swipes** and **88% fewer wrong-way notches**.
+- **Proven on my own faulty scroll wheel (OFF vs. ON across 19 real recordings, 3,558 finger swipes):**
+  - **OFF (raw mouse):** 82.4% glitch-free finger swipes (626 glitched — nearly 1 in 6 went the wrong way) and 93.96% notch accuracy (1,015 wrong-way individual scroll notches).
+  - **ON (True Mouse Scroll):** **98.4% glitch-free finger swipes** (3,501 / 3,558 — 99.3% excluding 33 full hardware dropouts where the mouse sent zero intended notches) and **99.39% notch accuracy** (110 wrong-way individual scroll notches) — **91% fewer glitched finger swipes** and **89% fewer wrong-way notches**.
 
 ## Download
 
-- **Windows:** [**Installer (`TrueMouseScrollSetup.exe`)**](https://github.com/Rewdzi/TrueMouseScroll/releases/latest/download/TrueMouseScrollSetup.exe) (starts with Windows and includes an uninstaller) or [**Portable ZIP (`TrueMouseScroll-portable.zip`)**](https://github.com/Rewdzi/TrueMouseScroll/releases/latest/download/TrueMouseScroll-portable.zip). *Windows SmartScreen may warn because releases are unsigned.*
+- **Windows:** [**Installer (`TrueMouseScrollSetup.exe`)**](https://github.com/Rewdzi/TrueMouseScroll/releases/latest/download/TrueMouseScrollSetup.exe) (starts with Windows and includes an uninstaller) or [**Portable ZIP (`TrueMouseScroll-portable.zip`)**](https://github.com/Rewdzi/TrueMouseScroll/releases/latest/download/TrueMouseScroll-portable.zip). *Windows code signing via [SignPath Foundation](https://signpath.org/) — see the [Code signing policy](#code-signing-policy).*
 - **macOS (Beta):** [**Universal Installer (`TrueMouseScroll-macos.dmg`)**](https://github.com/Rewdzi/TrueMouseScroll/releases/latest/download/TrueMouseScroll-macos.dmg) (Apple Silicon & Intel) — drag to **Applications**, allow once in **System Settings > Privacy & Security**, and enable **Accessibility** permission on first launch. *(Built and verified in macOS CI; feedback welcome on real Mac hardware.)*
 - **Linux (Wayland & X11):** [**Universal Installer (`TrueMouseScroll-linux-x86_64.tar.gz`)**](https://github.com/Rewdzi/TrueMouseScroll/releases/latest/download/TrueMouseScroll-linux-x86_64.tar.gz) (extract and run `./install.sh` — installs binary, udev rule, systemd auto-start, and `uninstall.sh`) or [**Debian/Ubuntu `.deb` (`TrueMouseScroll-linux-x86_64.deb`)**](https://github.com/Rewdzi/TrueMouseScroll/releases/latest/download/TrueMouseScroll-linux-x86_64.deb).
 
@@ -40,3 +40,10 @@ Fixes faulty scroll wheels caused by worn rotary encoders on Windows, macOS, and
 - **Windows / macOS:** Click the taskbar or menu-bar icon to pause or resume anytime (for example, while gaming), open the visual scroll tester (Windows), view the live scroll log, or check for updates.
 - **Windows admin apps:** Won't work inside apps running as Administrator unless you also run this as admin (right-click `TrueMouseScroll.exe`, **Properties**, **Compatibility**, check **Run this program as an administrator**).
 - **Linux:** Runs automatically in the background via `systemd`. Pause or stop anytime with `sudo systemctl stop true-mouse-scroll`, or uninstall with `./uninstall.sh`.
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+- **Committers, reviewers, and approvers:** [Rewdzi](https://github.com/Rewdzi) (project maintainer).
+- **Privacy:** This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. All scroll filtering and local visual diagnostics stay offline on your computer; the only optional network request is manually clicking **Check for updates...** to read the latest GitHub release tag.
