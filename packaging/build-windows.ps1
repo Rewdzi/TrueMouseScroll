@@ -13,18 +13,18 @@ $checksumPath = Join-Path $outputDirectory 'SHA256SUMS.txt'
 
 New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
 
-cargo test --manifest-path $manifestPath --bin TrueMouseScroll
+cargo test --locked --manifest-path $manifestPath --bin TrueMouseScroll
 if ($LASTEXITCODE -ne 0) {
     throw "True Mouse Scroll tests failed with exit code $LASTEXITCODE."
 }
 
-cargo build --release --manifest-path $manifestPath --bin TrueMouseScroll
+cargo build --locked --release --manifest-path $manifestPath --bin TrueMouseScroll
 if ($LASTEXITCODE -ne 0) {
     throw "True Mouse Scroll build failed with exit code $LASTEXITCODE."
 }
 Copy-Item -LiteralPath (Join-Path $projectDirectory 'target\release\TrueMouseScroll.exe') -Destination $applicationPath -Force
 
-cargo build --release --manifest-path $manifestPath --bin TrueMouseScrollSetup
+cargo build --locked --release --manifest-path $manifestPath --bin TrueMouseScrollSetup
 if ($LASTEXITCODE -ne 0) {
     throw "True Mouse Scroll Setup build failed with exit code $LASTEXITCODE."
 }

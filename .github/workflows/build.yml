@@ -2,13 +2,26 @@ name: Build
 
 on:
   push:
+    branches:
+      - main
   pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      - name: Lint Windows target with Clippy
+        shell: pwsh
+        run: cargo clippy --locked --bin TrueMouseScroll --tests -- -D warnings
       - name: Build Windows app and installer
         shell: pwsh
         run: ./packaging/build-windows.ps1
@@ -25,6 +38,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      - name: Check Rust formatting
+        shell: bash
+        run: cargo fmt --all -- --check
+      - name: Lint Linux target with Clippy
+        shell: bash
+        run: cargo clippy --locked --bin TrueMouseScroll --tests -- -D warnings
       - name: Build and test Linux package
         shell: bash
         run: bash packaging/build-linux.sh
@@ -40,6 +60,10 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      - name: Lint macOS target with Clippy
+        shell: bash
+        run: cargo clippy --locked --bin TrueMouseScroll --tests -- -D warnings
       - name: Build and test macOS Universal DMG
         shell: bash
         run: bash packaging/build-macos.sh

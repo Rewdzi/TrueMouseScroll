@@ -6,8 +6,8 @@ VERSION="$(awk -F'"' '/^version = / { print $2; exit }' "$ROOT_DIR/Cargo.toml")"
 DIST_DIR="$ROOT_DIR/dist"
 mkdir -p "$DIST_DIR"
 
-cargo test --manifest-path "$ROOT_DIR/Cargo.toml" --bin TrueMouseScroll
-cargo build --release --manifest-path "$ROOT_DIR/Cargo.toml" --bin TrueMouseScroll
+cargo test --locked --manifest-path "$ROOT_DIR/Cargo.toml" --bin TrueMouseScroll
+cargo build --locked --release --manifest-path "$ROOT_DIR/Cargo.toml" --bin TrueMouseScroll
 
 BIN_OUT="$ROOT_DIR/target/release/TrueMouseScroll"
 chmod +x "$BIN_OUT"

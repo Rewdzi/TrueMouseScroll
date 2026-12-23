@@ -7,12 +7,12 @@ DIST_DIR="$ROOT_DIR/dist"
 mkdir -p "$DIST_DIR"
 
 # Run full unit + CoreGraphics + ObjC tests natively on macOS runner
-cargo test --manifest-path "$ROOT_DIR/Cargo.toml" --bin TrueMouseScroll
+cargo test --locked --manifest-path "$ROOT_DIR/Cargo.toml" --bin TrueMouseScroll
 
 # Build Universal 2 binary (Apple Silicon arm64 + Intel x86_64)
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
-cargo build --release --manifest-path "$ROOT_DIR/Cargo.toml" --bin TrueMouseScroll --target aarch64-apple-darwin
-cargo build --release --manifest-path "$ROOT_DIR/Cargo.toml" --bin TrueMouseScroll --target x86_64-apple-darwin
+cargo build --locked --release --manifest-path "$ROOT_DIR/Cargo.toml" --bin TrueMouseScroll --target aarch64-apple-darwin
+cargo build --locked --release --manifest-path "$ROOT_DIR/Cargo.toml" --bin TrueMouseScroll --target x86_64-apple-darwin
 
 APP_DIR="$DIST_DIR/TrueMouseScroll.app"
 rm -rf "$APP_DIR"
