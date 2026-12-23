@@ -76,6 +76,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v7
@@ -88,6 +90,15 @@ jobs:
           cd release-assets
           sha256sum TrueMouseScrollSetup.exe TrueMouseScroll-portable.zip TrueMouseScroll-macos.dmg TrueMouseScroll-linux-x86_64.tar.gz TrueMouseScroll-linux-x86_64.deb > SHA256SUMS.txt
           cat SHA256SUMS.txt
+      - name: Attest build provenance for release artifacts
+        uses: actions/attest@v4
+        with:
+          subject-path: |
+            release-assets/TrueMouseScrollSetup.exe
+            release-assets/TrueMouseScroll-portable.zip
+            release-assets/TrueMouseScroll-macos.dmg
+            release-assets/TrueMouseScroll-linux-x86_64.tar.gz
+            release-assets/TrueMouseScroll-linux-x86_64.deb
       - name: Extract release notes from CHANGELOG.md
         shell: bash
         run: |
