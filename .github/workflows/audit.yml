@@ -6,8 +6,8 @@ on:
       - main
   pull_request:
   schedule:
-    # Run weekly on Mondays at 06:00 UTC to catch newly disclosed RustSec advisories
-    - cron: "0 6 * * 1"
+    # Run daily at 06:00 UTC to catch newly disclosed RustSec advisories quickly
+    - cron: "0 6 * * *"
 
 permissions:
   contents: read
