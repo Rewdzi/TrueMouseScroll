@@ -903,6 +903,7 @@ unsafe extern "system" fn tray_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
 fn run_ui_loop() {
     unsafe {
         let hinst = GetModuleHandleW(null());
+        #[allow(clippy::manual_dangling_ptr)]
         let icon = LoadIconW(hinst, 1 as *const u16);
         let icon = if icon.is_null() {
             LoadIconW(null_mut(), IDI_APPLICATION)

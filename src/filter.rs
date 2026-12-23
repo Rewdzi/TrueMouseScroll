@@ -507,7 +507,7 @@ impl ScrollFilter {
                 if self.forward_convert_mode
                     && (RECOVERY_MIN_GAP_MS..=RECOVERY_MAX_GAP_MS).contains(&gap)
                 {
-                    let p_items: Vec<ProbeItem> = self.probe_items.drain(..).collect();
+                    let p_items: Vec<ProbeItem> = std::mem::take(&mut self.probe_items);
                     let p_len = p_items.len();
                     self.clear_probe();
                     for item in p_items {
@@ -550,7 +550,7 @@ impl ScrollFilter {
                     && (RECOVERY_MIN_GAP_MS..=RECOVERY_MAX_GAP_MS).contains(&gap_from_probe)
                 {
                     // Post-pause W -> W -> [65..120ms] -> R recovery: convert both held leading glitches cleanly
-                    let p_items: Vec<ProbeItem> = self.probe_items.drain(..).collect();
+                    let p_items: Vec<ProbeItem> = std::mem::take(&mut self.probe_items);
                     let p_len = p_items.len();
                     self.clear_probe();
                     for item in p_items {
@@ -598,10 +598,10 @@ impl ScrollFilter {
                         && tick_gap <= TIGHT_SECOND_TICK_MS;
 
                     if self.pending.len() >= SWITCH_REVERSAL_TICKS || fast_recovery {
-                        let p_items: Vec<ProbeItem> = self.probe_items.drain(..).collect();
+                        let p_items: Vec<ProbeItem> = std::mem::take(&mut self.probe_items);
                         let p_len = p_items.len();
                         self.clear_probe();
-                        let held: Vec<PendingItem> = self.pending.drain(..).collect();
+                        let held: Vec<PendingItem> = std::mem::take(&mut self.pending);
                         let held_len = held.len();
                         for item in p_items {
                             if self.forward_convert_mode {
@@ -804,7 +804,7 @@ impl ScrollFilter {
                     || carry_inline_reversal
                 {
                     self.injections.clear();
-                    let held_items: Vec<PendingItem> = self.pending.drain(..).collect();
+                    let held_items: Vec<PendingItem> = std::mem::take(&mut self.pending);
                     let held_len = held_items.len();
                     for item in held_items {
                         self.update_history_outcome(item.history_seq, "REPLAYED: reversal lead-in", false);
@@ -1069,7 +1069,7 @@ impl ScrollFilter {
         if self.probe_items.is_empty() {
             return;
         }
-        let items: Vec<ProbeItem> = self.probe_items.drain(..).collect();
+        let items: Vec<ProbeItem> = std::mem::take(&mut self.probe_items);
         self.clear_probe();
         for item in items {
             let dir = item.delta.signum();
@@ -1117,7 +1117,7 @@ impl ScrollFilter {
 
     fn flush_pending_on_expiry(&mut self) {
         if self.pending_after_pause {
-            let items: Vec<PendingItem> = self.pending.drain(..).collect();
+            let items: Vec<PendingItem> = std::mem::take(&mut self.pending);
             let count = items.len();
             let new_dir = self.pending_dir;
             let new_at = self.pending_at;
@@ -1136,7 +1136,7 @@ impl ScrollFilter {
     }
 
     fn flush_pending_as_glitch(&mut self, confirmed_by_return: bool) {
-        let items: Vec<PendingItem> = self.pending.drain(..).collect();
+        let items: Vec<PendingItem> = std::mem::take(&mut self.pending);
         let first_gap = self.pending_first_gap_ms;
         let max_gap = self.pending_max_gap_ms;
         let item_count = items.len();
@@ -1159,7 +1159,7 @@ impl ScrollFilter {
             {
                 let new_dir = self.pending_dir;
                 let new_at = self.pending_at;
-                let p_items: Vec<ProbeItem> = self.probe_items.drain(..).collect();
+                let p_items: Vec<ProbeItem> = std::mem::take(&mut self.probe_items);
                 let p_len = p_items.len();
                 self.clear_probe();
                 for p in p_items {
