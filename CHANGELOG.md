@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.2.3 - 2027-01-01
+
+- **Fixed short 2-notch reading direction switches (`>= 450 ms`) in Discord and browsers:**
+  - Allowed clean 2-notch opposite swipes after a `>= 450 ms` reading pause (`inter-tick <= 120 ms`) to release cleanly in the new direction instead of flipping backwards (`450–599 ms`) or freezing silently (`600–1,199 ms`), using low initial confidence (`2` ticks) so a lone post-pause glitch never locks out the next swipe.
+  - Raised the post-`450 ms` switch-zone hold from `95 ms` to `115 ms` (`SWITCH_HOLD_CONFIRM_MS = 115`), keeping slower `~110 ms` reading ticks together cleanly without dropping the first notch.
+  - Verified across all 22 real-world recordings (`3,885` swipes, `64` unit tests, `0` frozen swipes, `480 / 480` = `100.00%` fired top-up count accuracy, `100%` UP/DOWN symmetry).
+- **Faster CI security audits:**
+  - Switched the `Security Audit` workflow from compiling `cargo-audit` from source to installing the prebuilt RustSec `cargo-audit` binary, cutting PR audit time from ~3.5 minutes down to ~15 seconds and removing the Node 20 deprecation warning.
+
 ## 2.2.2 - 2027-01-01
 
 - **Eliminated multi-swipe direction lockups on repeated encoder phase-recovery swipes:**

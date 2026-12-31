@@ -26,6 +26,7 @@ pub const CRISP_4_INLINE_MAX_TICK_MS: i64 = 30;
 pub const CRISP_3_EXPIRY_MIN_GAP_MS: i64 = 400;
 pub const CRISP_TICK_MAX_GAP_MS: i64 = 45;
 pub const SWITCH_REVERSAL_TICKS: usize = 3;
+pub const TWO_TICK_SWITCH_MAX_GAP_MS: i64 = 120;
 pub const POST_PAUSE_REVERSAL_TICKS: usize = 3;
 pub const CUMULATIVE_REVERSAL_TICKS: usize = 6;
 pub const CUMULATIVE_CRISP_EXPIRY_TICKS: usize = 5;
@@ -35,7 +36,7 @@ pub const CONFIDENCE_TICKS: usize = 3;
 pub const RAPID_HOLD_CONFIRM_MS: i64 = 45;
 pub const RAPID_4TICK_HOLD_CONFIRM_MS: i64 = 65;
 pub const HOLD_CONFIRM_MS: i64 = 75;
-pub const SWITCH_HOLD_CONFIRM_MS: i64 = 95;
+pub const SWITCH_HOLD_CONFIRM_MS: i64 = 115;
 pub const POST_PAUSE_GUARD_MS: i64 = 105;
 pub const PROBE_GUARD_MS: i64 = 100;
 pub const PROBE_SECOND_TICK_MAX_GAP_MS: i64 = 75;
@@ -1276,6 +1277,28 @@ impl ScrollFilter {
                 return;
             }
 
+            // 3b) Deliberate 2-tick reading reversal on expiry after >= 450 ms pause (seed confidence = 2 so a lone glitch can still be overridden)
+            if item_count == 2
+                && had_probe_len == 0
+                && self.swipe_real_ticks == 0
+                && first_gap >= SWITCH_ZONE_MS
+                && max_gap <= TWO_TICK_SWITCH_MAX_GAP_MS
+            {
+                let new_dir = self.pending_dir;
+                let new_at = self.pending_at;
+                for item in items {
+                    self.injections.push_back(item.delta);
+                    self.update_history_outcome(item.history_seq, "RELEASED: 2-tick switch reversal", false);
+                }
+                self.total_sustained_reversals += 1;
+                self.accept_direction(new_dir, new_at, item_count, true);
+                self.swipe_real_ticks = item_count;
+                self.swipe_emitted_ticks = item_count;
+                self.swipe_had_glitch = false;
+                self.clear_pending();
+                return;
+            }
+
             // 4) Multi-swipe cumulative reversal on expiry (require >= 3 ticks in breaking swipe so 1-2 tick glitches never false-flip)
             if self.swipe_real_ticks == 0
                 && item_count >= CUMULATIVE_INLINE_MIN_TICKS
@@ -2280,14 +2303,14 @@ mod tests {
         // Reproduces S52 in slow reading diag: 753ms pause, then slow UP switch (0ms, +110ms, +51ms)
         let t = seed_clean_swipe(&mut f, -120, 1000, 5);
         assert!(f.process_wheel(120, t + 753));
-        f.resolve_expired(t + 840); // >= 600ms reset zone: tick 1 expires silently (zero backward convert)
+        f.resolve_expired(t + 840); // stays held inside 115ms switch-zone hold (zero drop, zero backward convert)
         assert!(f.drain_injections().is_empty());
-        // Tick 2 at +110ms preserves swipe_start_gap_ms=753ms (must NOT instant-convert backwards)
+        // Tick 2 at +110ms arrives while tick 1 is still held cleanly
         assert!(f.process_wheel(120, t + 863));
         assert!(f.drain_injections().is_empty());
-        // Tick 3 at +51ms reverses cleanly UP with zero wrong-way ticks!
+        // Tick 3 at +51ms reverses cleanly UP replaying both held ticks with zero dropped or wrong-way notches!
         assert!(!f.process_wheel(120, t + 914));
-        assert_eq!(f.drain_injections(), vec![120]);
+        assert_eq!(f.drain_injections(), vec![120, 120]);
     }
 
     #[test]
@@ -2430,9 +2453,28 @@ mod tests {
         assert!(f.process_wheel(120, t + 586));
         assert!(f.process_wheel(120, t + 617));
         assert!(f.drain_injections().is_empty());
-        // +81ms gap stays inside 95ms switch-zone hold; tick 3 flips cleanly UP with zero wrong DOWN ticks!
+        // +81ms gap stays inside switch-zone hold; tick 3 flips cleanly UP with zero wrong DOWN ticks!
         assert!(!f.process_wheel(120, t + 698));
         assert_eq!(f.total_sustained_reversals, 1);
         assert_eq!(f.drain_injections(), vec![120, 120]);
+    }
+
+    #[test]
+    fn post_450ms_2_tick_reading_switch_releases_in_new_direction() {
+        let mut f = ScrollFilter::new(false, 1200, true);
+        // Reproduces S149 (584ms, R-54-R), S174 (574ms, R-67-R), and Dec 31 S76 (470ms, R-109-R)
+        let t1 = seed_clean_swipe(&mut f, 120, 1000, 5);
+        assert!(f.process_wheel(-120, t1 + 584));
+        assert!(f.process_wheel(-120, t1 + 638));
+        f.resolve_expired(t1 + 800);
+        assert_eq!(f.drain_injections(), vec![-120, -120]);
+        assert!(!f.process_wheel(-120, t1 + 1000));
+
+        // 470ms pause with slower 109ms 2nd reading tick (Dec 31 S76)
+        let t2 = seed_clean_swipe(&mut f, 120, t1 + 2000, 5);
+        assert!(f.process_wheel(-120, t2 + 470));
+        assert!(f.process_wheel(-120, t2 + 579));
+        f.resolve_expired(t2 + 750);
+        assert_eq!(f.drain_injections(), vec![-120, -120]);
     }
 }
