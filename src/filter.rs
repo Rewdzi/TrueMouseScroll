@@ -35,6 +35,7 @@ pub const CONFIDENCE_TICKS: usize = 3;
 pub const RAPID_HOLD_CONFIRM_MS: i64 = 45;
 pub const RAPID_4TICK_HOLD_CONFIRM_MS: i64 = 65;
 pub const HOLD_CONFIRM_MS: i64 = 75;
+pub const SWITCH_HOLD_CONFIRM_MS: i64 = 95;
 pub const POST_PAUSE_GUARD_MS: i64 = 105;
 pub const PROBE_GUARD_MS: i64 = 100;
 pub const PROBE_SECOND_TICK_MAX_GAP_MS: i64 = 75;
@@ -54,6 +55,7 @@ pub const RECOVERY_AFTER_PAUSE_MS: i64 = 1000;
 pub const RECOVERY_MIN_GAP_MS: i64 = 65;
 pub const RECOVERY_MAX_GAP_MS: i64 = 120;
 pub const TIGHT_SECOND_TICK_MS: i64 = 35;
+pub const WWR_CONSEC_MAX_SECOND_TICK_MS: i64 = 65;
 pub const HISTORY_CAPACITY: usize = 100;
 pub const BOUNCE_SAMPLE_CAPACITY: usize = 32;
 
@@ -104,6 +106,9 @@ pub struct ScrollFilter {
     swipe_topup_emitted: bool,
     swipe_topup_credit: usize,
     swipe_second_tick_gap_ms: i64,
+    phase_recovery_dir: i32,
+    phase_recovery_count: usize,
+    phase_recovery_swipe_counted: bool,
     swipe_was_rapid_reversal: bool,
     swipe_opp_ticks: usize,
     swipe_opp_dir: i32,
@@ -157,6 +162,9 @@ impl ScrollFilter {
             swipe_topup_emitted: false,
             swipe_topup_credit: 0,
             swipe_second_tick_gap_ms: i64::MAX,
+            phase_recovery_dir: 0,
+            phase_recovery_count: 0,
+            phase_recovery_swipe_counted: false,
             swipe_was_rapid_reversal: false,
             swipe_opp_ticks: 0,
             swipe_opp_dir: 0,
@@ -212,6 +220,9 @@ impl ScrollFilter {
         self.swipe_topup_emitted = false;
         self.swipe_topup_credit = 0;
         self.swipe_second_tick_gap_ms = i64::MAX;
+        self.phase_recovery_dir = 0;
+        self.phase_recovery_count = 0;
+        self.phase_recovery_swipe_counted = false;
         self.swipe_was_rapid_reversal = false;
         self.swipe_opp_ticks = 0;
         self.swipe_opp_dir = 0;
@@ -246,6 +257,9 @@ impl ScrollFilter {
         self.swipe_topup_emitted = false;
         self.swipe_topup_credit = 0;
         self.swipe_second_tick_gap_ms = i64::MAX;
+        self.phase_recovery_dir = 0;
+        self.phase_recovery_count = 0;
+        self.phase_recovery_swipe_counted = false;
         self.clear_pending();
     }
 
@@ -303,6 +317,8 @@ impl ScrollFilter {
     fn active_hold_limit_ms(&self) -> i64 {
         if self.pending_after_pause {
             POST_PAUSE_GUARD_MS
+        } else if self.pending_first_gap_ms >= SWITCH_ZONE_MS {
+            SWITCH_HOLD_CONFIRM_MS
         } else if self.pending_first_gap_ms < FAST_4_REVERSAL_MIN_GAP_MS {
             if self.pending.len() >= 4 {
                 RAPID_4TICK_HOLD_CONFIRM_MS
@@ -408,7 +424,12 @@ impl ScrollFilter {
         if is_new_swipe {
             if self.swipe_last_at != 0 {
                 self.finalize_previous_swipe();
+                if self.swipe_real_ticks >= 3 && !self.swipe_had_glitch {
+                    self.phase_recovery_dir = 0;
+                    self.phase_recovery_count = 0;
+                }
             }
+            self.phase_recovery_swipe_counted = false;
             if since_prev_raw >= self.manual_lock_ms as i64 {
                 self.recent_clean_swipes.clear();
             }
@@ -691,14 +712,18 @@ impl ScrollFilter {
             }
         } else if self.pending.is_empty()
             && self.forward_convert_mode
-            && self.swipe_real_ticks == 2
-            && (self.swipe_start_gap_ms >= RECOVERY_AFTER_PAUSE_MS
-                || (self.swipe_start_gap_ms >= FAST_4_REVERSAL_MIN_GAP_MS
-                    && self.swipe_second_tick_gap_ms <= TIGHT_SECOND_TICK_MS))
+            && (1..=2).contains(&self.swipe_real_ticks)
             && (RECOVERY_MIN_GAP_MS..=RECOVERY_MAX_GAP_MS).contains(&since_prev_raw)
+            && ((self.swipe_real_ticks == 2
+                && (self.swipe_start_gap_ms >= RECOVERY_AFTER_PAUSE_MS
+                    || (self.swipe_start_gap_ms >= FAST_4_REVERSAL_MIN_GAP_MS
+                        && self.swipe_second_tick_gap_ms <= TIGHT_SECOND_TICK_MS)))
+                || (self.swipe_real_ticks == 1
+                    || self.swipe_second_tick_gap_ms <= WWR_CONSEC_MAX_SECOND_TICK_MS)
+                    && self.record_and_check_consecutive_phase_recovery(direction))
         {
-            // WWR encoder phase-recovery: 2 old-dir ticks then 65-120 ms gap into new-dir tick
-            ev.outcome = "accepted: post-pause WWR recovery".to_string();
+            // W/WW -> [65..120ms] -> R encoder phase-recovery (single post-pause/crisp WWR or 2 consecutive phase recoveries)
+            ev.outcome = "accepted: phase-recovery reversal".to_string();
             self.total_sustained_reversals += 1;
             self.accept_direction(direction, now, CONFIDENCE_TICKS, true);
             self.swipe_real_ticks = 1;
@@ -1101,9 +1126,25 @@ impl ScrollFilter {
             self.cumulative_opposite_ticks = 0;
             self.swipe_topup_credit = 0;
             self.swipe_second_tick_gap_ms = i64::MAX;
+            self.phase_recovery_dir = 0;
+            self.phase_recovery_count = 0;
+            self.phase_recovery_swipe_counted = false;
             self.recent_clean_swipes.clear();
         }
         self.last_accepted_at = now;
+    }
+
+    fn record_and_check_consecutive_phase_recovery(&mut self, direction: i32) -> bool {
+        if !self.phase_recovery_swipe_counted {
+            self.phase_recovery_swipe_counted = true;
+            if self.phase_recovery_dir == direction {
+                self.phase_recovery_count += 1;
+            } else {
+                self.phase_recovery_dir = direction;
+                self.phase_recovery_count = 1;
+            }
+        }
+        self.phase_recovery_count >= 2
     }
 
     fn clear_pending(&mut self) {
@@ -1144,6 +1185,10 @@ impl ScrollFilter {
         let probe_rec_gap = self.probe_recovery_gap_ms;
 
         if confirmed_by_return {
+            if self.phase_recovery_swipe_counted {
+                self.phase_recovery_count = self.phase_recovery_count.saturating_sub(1);
+                self.phase_recovery_swipe_counted = false;
+            }
             if !self.probe_items.is_empty() {
                 self.release_probe();
             }
@@ -2354,5 +2399,40 @@ mod tests {
         assert_eq!(f.drain_injections(), vec![-120]);
         assert_eq!(f.total_distance_topups, 3);
         assert_eq!(f.next_hold_wait_ms(t2 + 500), None);
+    }
+
+    #[test]
+    fn consecutive_wwr_phase_recoveries_break_lock_on_second_swipe() {
+        let mut f = ScrollFilter::new(false, 1200, true);
+        // Reproduces S4->S5->S6->S7->S8 in v221_web_diag: two consecutive fast (<320ms) W-W-[65..120ms]-R swipes flip immediately on S6
+        let t = seed_clean_swipe(&mut f, 120, 1000, 5);
+        // S5: gap 252ms, W -> 60ms -> W -> 71ms -> R (counts 1st phase recovery)
+        assert!(!f.process_wheel(120, t + 252));
+        assert!(!f.process_wheel(120, t + 312));
+        assert!(f.process_wheel(-120, t + 383));
+        f.resolve_expired(t + 500);
+        let _ = f.drain_injections();
+        // S6: gap 265ms, W -> 34ms -> W -> 75ms -> R (2nd consecutive phase recovery -> flips DOWN immediately!)
+        assert!(!f.process_wheel(120, t + 648));
+        assert!(!f.process_wheel(120, t + 682));
+        assert!(!f.process_wheel(-120, t + 757));
+        assert_eq!(f.total_sustained_reversals, 1);
+        // S7: subsequent lone UP glitch now converts forward to DOWN cleanly!
+        assert!(f.process_wheel(120, t + 1010));
+        assert_eq!(f.drain_injections(), vec![-120]);
+    }
+
+    #[test]
+    fn post_450ms_switch_tolerates_81ms_reading_gap_without_inverting() {
+        let mut f = ScrollFilter::new(false, 1200, true);
+        // Reproduces S26 in v221_dec31_diag: 586ms gap, R-31-R-81-R-23-R-35-R must NOT expire at 75ms and invert ticks 1-2
+        let t = seed_clean_swipe(&mut f, -120, 1000, 5);
+        assert!(f.process_wheel(120, t + 586));
+        assert!(f.process_wheel(120, t + 617));
+        assert!(f.drain_injections().is_empty());
+        // +81ms gap stays inside 95ms switch-zone hold; tick 3 flips cleanly UP with zero wrong DOWN ticks!
+        assert!(!f.process_wheel(120, t + 698));
+        assert_eq!(f.total_sustained_reversals, 1);
+        assert_eq!(f.drain_injections(), vec![120, 120]);
     }
 }
