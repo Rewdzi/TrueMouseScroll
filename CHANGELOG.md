@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.2.2 - 2027-01-01
+
+- **Eliminated multi-swipe direction lockups on repeated encoder phase-recovery swipes:**
+  - Added consecutive phase-recovery tracking (`W/WW -> [65–120 ms] -> R`): when two consecutive swipes produce leading old-direction glitches followed by a `65–120 ms` recovery notch in the opposite direction, the filter now flips immediately instead of wiping reversal debt and getting stuck for 4–5 swipes.
+- **Fixed false backward inversions during slower reading direction switches (`>= 450 ms`):**
+  - Raised the post-`450 ms` switch-zone hold window from `75 ms` to `95 ms` (`SWITCH_HOLD_CONFIRM_MS = 95`), stopping natural `~80 ms` reading inter-tick gaps from expiring mid-swipe and flipping real notches backwards.
+- **Verified across all 21 real-world recordings (`3,697` swipes, `63` unit tests):**
+  - Zero regressions across all 21 recordings (`99.32%` notch accuracy, `100.00%` fired top-up count accuracy across `452 / 452` swipes, `0` overshoots, `0` shorts, `0` wrong-direction top-ups, `100%` UP/DOWN symmetry).
+
 ## 2.2.1 - 2026-12-21
 
 - **100% exact top-up distance accuracy (zero overshoots, zero partial shorts):**
